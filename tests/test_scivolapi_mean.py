@@ -29,11 +29,17 @@ SHAPES = {
 }
 
 
-def mean_spec(constant=True, ar=0, har=(), exog=0, ma=0) -> "api.MeanSpec":
+def mean_spec(constant=True, ar=0, har=(), exog=0, ma=0, in_mean="none", errors=False) -> "api.MeanSpec":
     spec = api.MeanSpec()
     spec.constant, spec.ar, spec.har, spec.ma = constant, ar, list(har), ma
+    spec.arma_errors = errors
     spec.exog = [f"x[{i}]" for i in range(1, exog + 1)]
+    spec.in_mean = getattr(api.InMean, in_mean)
     return spec
+
+
+def in_mean(mean) -> bool:
+    return mean.in_mean != api.InMean.none
 
 
 def model_for(mean, volatility="garch", density="normal", p=1, q=1, variance_exog=0) -> "api.Model":
@@ -51,6 +57,7 @@ def mean_point(mean) -> list[float]:
     point += [0.3, -0.1, 0.05, 0.02][: mean.ar]
     point += [0.2, 0.1, 0.05][: len(mean.har)]
     point += [0.5, -0.3, 0.2][: len(mean.exog)]
+    point += [0.2] if in_mean(mean) else []
     point += [0.25, -0.1, 0.05][: mean.ma]
     return point
 
@@ -105,12 +112,17 @@ def row_terms(y, x, mean, volatility, p, q, density, *, z=None, return_paths=Fal
     scored row is mean(y^2) over all rows; pre-sample residuals are zero.
     Variance regressors z (rows x k) add zeta' z_t to the state's intercept
     from the second scored row on; their coefficients end the volatility block.
+    With the variance in the mean, archm g(h_t) (after the regressors' terms)
+    joins row t's mean, so each row steps the variance, then the residual.
+    With ARMA errors the AR lags act on u = y - c - beta' x instead of y.
     """
     jax, jnp, jsp = _jax_modules()
     family, d = FAMILY[volatility], DENSITY_INDEX[density]
     lags, rows = design(y, x, mean)
     scored = jnp.asarray(y[lags:])
-    k, m = rows.shape[1], rows.shape[1] + mean.ma
+    archm = int(in_mean(mean))
+    root = mean.in_mean == api.InMean.volatility
+    k, m = rows.shape[1], rows.shape[1] + archm + mean.ma
     n = len(y) - lags
     h0 = float(np.mean(y * y))
     beta_start = m + 1 + (1 if family == 0 else 2) * p
@@ -120,15 +132,16 @@ def row_terms(y, x, mean, volatility, p, q, density, *, z=None, return_paths=Fal
     name = ORACLE_NAMES[d]
 
     def objective(par):
-        b, ma = par[:k], par[k:m]
-        def mean_step(history, inputs):
-            value, row = inputs
-            residual = value-jnp.dot(row,b)
-            for j in range(mean.ma):
-                residual = residual-ma[j]*history[j]
-            return jnp.concatenate([residual[None],history[:-1]]),residual
-
-        _,residuals = jax.lax.scan(mean_step,jnp.zeros(max(1,mean.ma)),(scored,jnp.asarray(rows)))
+        b, ma = par[:k], par[k + archm:m]
+        if mean.arma_errors:
+            c, kx = int(mean.constant), len(mean.exog)
+            phi, beta = b[c:c + mean.ar], b[c + mean.ar:]
+            u = jnp.asarray(y) - (b[0] if c else 0.0) - (jnp.asarray(x[:, :kx]) @ beta if kx else 0.0)
+            base = u[lags:]
+            for i in range(1, mean.ar + 1):
+                base = base - phi[i - 1] * u[lags - i:len(y) - i]
+        else:
+            base = scored - jnp.asarray(rows) @ b
         alpha = par[m + 1: m + 1 + p]
         gamma = par[m + 1 + p: beta_start]
         beta, zeta, shape = par[beta_start: beta_start + q], par[end:end + kv], par[end + kv:]
@@ -148,34 +161,50 @@ def row_terms(y, x, mean, volatility, p, q, density, *, z=None, return_paths=Fal
             seed = jnp.log(h0)
         else:
             seed = jnp.asarray(h0)
-        if family == 4:
-            variance = jnp.full(n,par[m])
-        else:
-            def variance_step(history,t):
-                state = par[m] + (jnp.dot(zeta, exog_rows[t]) if kv else 0.0)
-                for lag in range(p):
-                    def shock_term():
-                        e = residuals[t-1-lag]
-                        if family == 0:
-                            return alpha[lag]*e*e
-                        if family == 1:
-                            return (alpha[lag]+gamma[lag]*(e<0))*e*e
-                        if family == 2:
-                            z = e/jnp.sqrt(jnp.exp(history[lag]))
-                            return alpha[lag]*(jnp.abs(z)-moment)+gamma[lag]*z
-                        shock = (jnp.where(e>=0,1.0,-1.0)-gamma[lag])*e
-                        return alpha[lag]*shock**delta
-                    state = state+jax.lax.cond(t>lag,shock_term,lambda:jnp.asarray(0.0))
-                for lag in range(q):
-                    # EGARCH's missing log-variance lags are log seed; the others are omitted.
-                    missing = beta[lag]*seed if family == 2 else jnp.asarray(0.0)
-                    state = state+jax.lax.cond(t>lag,lambda:beta[lag]*history[lag],lambda:missing)
-                variance = jnp.exp(state) if family == 2 else state**(2/delta) if family == 3 else state
-                return jnp.concatenate([state[None],history[:-1]]),variance
 
-            history = jnp.concatenate([seed[None],jnp.zeros(max(1,p,q)-1)])
-            _,tail = jax.lax.scan(variance_step,history,jnp.arange(1,n))
-            variance = jnp.concatenate([jnp.asarray(h0)[None],tail])
+        def recursion(states, errors, t):
+            """Row t's variance state from the earlier states and residuals."""
+            state = par[m] + (jnp.dot(zeta, exog_rows[t]) if kv else 0.0)
+            for lag in range(p):
+                def shock_term(lag=lag):
+                    e = errors[lag]
+                    if family == 0:
+                        return alpha[lag]*e*e
+                    if family == 1:
+                        return (alpha[lag]+gamma[lag]*(e<0))*e*e
+                    if family == 2:
+                        z = e/jnp.sqrt(jnp.exp(states[lag]))
+                        return alpha[lag]*(jnp.abs(z)-moment)+gamma[lag]*z
+                    shock = (jnp.where(e>=0,1.0,-1.0)-gamma[lag])*e
+                    return alpha[lag]*shock**delta
+                state = state+jax.lax.cond(t>lag,shock_term,lambda:jnp.asarray(0.0))
+            for lag in range(q):
+                # EGARCH's missing log-variance lags are log seed; the others are omitted.
+                missing = beta[lag]*seed if family == 2 else jnp.asarray(0.0)
+                state = state+jax.lax.cond(t>lag,lambda lag=lag:beta[lag]*states[lag],lambda:missing)
+            return state
+
+        def row_step(carry, inputs):
+            states, errors = carry  # states[0], errors[0]: row t-1
+            t, value, row = inputs
+            if family == 4:
+                state, variance = par[m], par[m]
+            else:
+                state = jax.lax.cond(t == 0, lambda: seed, lambda: recursion(states, errors, t))
+                variance = jax.lax.cond(
+                    t == 0, lambda: jnp.asarray(h0),
+                    lambda: jnp.exp(state) if family == 2 else state**(2/delta) if family == 3 else state)
+            residual = value
+            if archm:
+                residual = residual-par[k]*(jnp.sqrt(variance) if root else variance)
+            for j in range(mean.ma):
+                residual = residual-ma[j]*errors[j]
+            carry = (jnp.concatenate([jnp.asarray(state)[None],states[:-1]]),
+                     jnp.concatenate([residual[None],errors[:-1]]))
+            return carry, (variance, residual)
+
+        carry = (jnp.zeros(max(1, p, q)), jnp.zeros(max(1, p, mean.ma)))
+        _, (variance, residuals) = jax.lax.scan(row_step, carry, (jnp.arange(n), base, jnp.asarray(rows)))
         if return_paths:
             return jnp.stack([jnp.log(variance), residuals])
         z = residuals / jnp.sqrt(variance)
@@ -587,3 +616,80 @@ def test_har_fits_hold_the_stationarity_boundary_on_explosive_data():
         assert phases[0] == "theta:trust" and phases[-1] == "theta:newton" and result.success
         assert result._native()[0].feasible(np.asarray(result.params))
         assert sum(result.params.iloc[1:4]) == pytest.approx(1.0, abs=1e-6)  # at the unit-root boundary
+
+
+IN_MEAN_CASES = [  # (mean, volatility, density, p, q, variance regressors)
+    (dict(in_mean="volatility"), "garch", "normal", 1, 1, 0),
+    (dict(in_mean="variance"), "garch", "student_t", 1, 1, 0),
+    (dict(ar=1, ma=1, in_mean="volatility"), "gjr", "skew_t", 1, 1, 0),
+    (dict(constant=False, exog=1, in_mean="variance"), "gjr", "normal", 2, 1, 0),
+    (dict(in_mean="volatility"), "egarch", "student_t", 1, 1, 0),
+    (dict(ar=1, ma=1, in_mean="variance"), "egarch", "ged", 1, 2, 0),
+    (dict(in_mean="volatility"), "aparch", "normal", 1, 1, 0),
+    (dict(ma=2, in_mean="variance"), "aparch", "student_t", 2, 1, 0),
+    (dict(ar=1, in_mean="volatility"), "garch", "ged", 1, 1, 2),
+    (dict(ma=1, in_mean="variance"), "egarch", "normal", 1, 1, 1),
+]
+
+
+@pytest.mark.parametrize("mean,volatility,density,p,q,k", IN_MEAN_CASES)
+def test_variance_in_mean_matches_ad_oracle(data, mean, volatility, density, p, q, k):
+    check_against_oracle(data, mean_spec(**mean), volatility, density, p, q, variance_exog=k)
+
+
+def test_variance_in_mean_requests_scores_and_paths_match(data):
+    y, x = data
+    mean = mean_spec(ar=1, exog=1, ma=1, in_mean="volatility")
+    model = model_for(mean, "gjr", "student_t")
+    theta = np.array(mean_point(mean) + volatility_point("gjr", 1, 1, "student_t"))
+    jet = api.Jet(model, y, np.ascontiguousarray(x[:, :1]))
+    keys = ("value", "gradient", "hessian", "residual", "variance", "scores", "terms")
+    full = jet.theta(theta, api.VALUE | api.GRADIENT | api.HESSIAN | api.PATHS | api.SCORES | api.TERMS)
+    for request in range(1, 16):
+        out = jet.theta(theta, request)
+        assert out["valid"] == request
+        for key in keys:
+            if key in out:
+                assert np.array_equal(out[key], full[key]), (request, key)
+    jax, jnp, _ = _jax_modules()
+    log_variance, residuals = np.asarray(
+        row_terms(y, x, mean, "gjr", 1, 1, "student_t", return_paths=True)(jnp.asarray(theta)))
+    np.testing.assert_allclose(full["residual"], residuals, rtol=1e-13, atol=1e-13)
+    np.testing.assert_allclose(np.log(full["variance"]), log_variance, rtol=1e-13, atol=1e-13)
+    expected = np.asarray(jax.jacfwd(row_terms(y, x, mean, "gjr", 1, 1, "student_t"))(jnp.asarray(theta)))
+    constant = (full["gradient"] - expected.sum(0)) / len(residuals)  # each row's share of the constants
+    assert_close(full["scores"], expected + constant, 1e-11)
+    assert_close(full["scores"].sum(0), full["gradient"], 1e-11)
+
+
+def test_variance_in_mean_scales_with_the_data(data):
+    y, x = data
+    for form in ("volatility", "variance"):
+        mean = mean_spec(ar=1, in_mean=form)
+        model = model_for(mean, "garch", "student_t")
+        theta = np.array(mean_point(mean) + volatility_point("garch", 1, 1, "student_t"))
+        scaled = model.rescale(theta, 3.7)
+        base = api.Jet(model, y).theta(theta, api.VALUE)["value"]
+        moved = api.Jet(model, 3.7 * y).theta(scaled, api.VALUE)["value"]
+        assert moved == pytest.approx(base + (len(y) - 1) * np.log(3.7), rel=1e-12)
+
+
+def test_variance_in_mean_needs_a_variance_recursion():
+    with pytest.raises(ValueError, match="needs a variance that moves"):
+        model_for(mean_spec(in_mean="variance"), "constant", "normal", 0, 0)
+    assert not model_for(mean_spec(in_mean="volatility"), "aparch", "normal").capabilities.residual_kink_decomposition
+
+
+ARMA_ERRORS_CASES = [  # (mean, volatility, density, p, q)
+    (dict(ar=1, exog=2, errors=True), "garch", "normal", 1, 1),
+    (dict(ar=2, exog=1, ma=1, errors=True), "gjr", "student_t", 1, 1),
+    (dict(constant=False, ar=1, exog=2, ma=2, errors=True), "egarch", "skew_t", 1, 1),
+    (dict(ar=3, exog=1, errors=True), "aparch", "ged", 1, 1),
+    (dict(ar=1, ma=1, errors=True), "garch", "student_t", 2, 1),
+    (dict(ar=2, exog=2, errors=True), "constant", "normal", 0, 0),
+]
+
+
+@pytest.mark.parametrize("mean,volatility,density,p,q", ARMA_ERRORS_CASES)
+def test_arma_errors_match_ad_oracle(data, mean, volatility, density, p, q):
+    check_against_oracle(data, mean_spec(**mean), volatility, density, p, q)

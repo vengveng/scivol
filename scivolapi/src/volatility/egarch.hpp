@@ -67,7 +67,8 @@ public:
     static constexpr std::size_t adjoint_width = 0;
 
     explicit EgarchVolatility(const ModelSpec& spec, std::size_t mean = 0) noexcept
-        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size())
+        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size()),
+          feedback_(Coupled && spec.mean.in_mean != InMean::none)
     {
     }
 
@@ -137,8 +138,8 @@ public:
                         } else out.defined = 0;
                     }
                     const double phi = response(theta, w, k, i);
-                    const double* de = w.de + (k % w.mean_slots) * mean();
-                    for (std::size_t a = 0; a < mean(); ++a) d[own() + a] += phi * de[a];
+                    const double* de = w.de + (k % w.mean_slots) * coupling();
+                    for (std::size_t a = 0; a < coupling(); ++a) d[coupling_offset() + a] += phi * de[a];
                 }
             }
             for (std::size_t j = 1, n = std::min(q(), t); j <= n; ++j) {
@@ -263,17 +264,17 @@ private:
     void couple(const double* theta, const VolatilityWork& w, std::size_t k, std::size_t i, const double* dp,
                 double* s) const noexcept
     {
-        const std::size_t width = this->width(), o = own(), slot = k % w.mean_slots;
+        const std::size_t width = this->width(), o = coupling_offset(), m = coupling(), slot = k % w.mean_slots;
         const double u = w.scale[k], sign = absolute_sign(w, k);
         const double phi = (theta[i] * sign + theta[p() + i]) * u;
-        const double* de = w.de + slot * mean();
-        const double* dde = w.dde ? w.dde + slot * packed_size(mean()) : nullptr;
-        for (std::size_t a = 0; a < mean(); ++a) {
+        const double* de = w.de + slot * m;
+        const double* dde = w.dde ? w.dde + slot * packed_size(m) : nullptr;
+        for (std::size_t a = 0; a < m; ++a) {
             add_cross(s, width, o + a, dp, -0.5 * phi * de[a]);
             if (dde)
-                for (std::size_t b = a; b < mean(); ++b) s[packed(width, o + a, o + b)] += phi * dde[packed(mean(), a, b)];
-            s[packed(width, i, o + a)] += sign * u * de[a];
-            s[packed(width, p() + i, o + a)] += u * de[a];
+                for (std::size_t b = a; b < m; ++b) s[packed(width, o + a, o + b)] += phi * dde[packed(m, a, b)];
+            add_pair(s, width, i, o + a, sign * u * de[a]);
+            add_pair(s, width, p() + i, o + a, u * de[a]);
         }
     }
 
@@ -299,8 +300,14 @@ private:
     // Compiled orders are instantiated only without variance regressors (kernel_with).
     [[nodiscard]] std::size_t exog() const noexcept { return P == std::dynamic_extent ? k_ : 0u; }
     [[nodiscard]] std::size_t shape_begin() const noexcept { return exog_begin() + exog(); }
+    // The residual sensitivities the rings hold: the mean entries, or every
+    // local coordinate with the variance in the mean (runtime orders only).
+    [[nodiscard]] bool feedback() const noexcept { return M == std::dynamic_extent && feedback_; }
+    [[nodiscard]] std::size_t coupling() const noexcept { return feedback() ? width() : mean(); }
+    [[nodiscard]] std::size_t coupling_offset() const noexcept { return feedback() ? 0u : own(); }
 
     std::size_t p_, q_, m_, k_;
+    bool feedback_;
     Dual2<shapes> moment_{};
 };
 

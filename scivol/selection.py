@@ -171,11 +171,21 @@ class SelectionResult:
                        f"optimizer invocations: {self.fit_counts.get('optimizer_invocations', 0)}{widening}")
 
 
+def admitted(definition: api.ModelSpec) -> bool:
+    """Whether the native model accepts the definition."""
+    try:
+        api.Model(definition)
+    except ValueError:
+        return False
+    return True
+
+
 class Search:
     """Declare maximal component generators and their native downward closure.
 
     `constant_variance` adds the constant-variance candidates; by default (None)
-    it does unless the variance takes regressors, which constant variance cannot."""
+    it adds those the model admits: not with variance regressors, nor with the
+    variance in the mean."""
     def __init__(self, *, mean=None, volatility=None, density=None,
                  constant_variance=None, closure=True):
         self.mean = tuple([None] if mean is None else mean)
@@ -237,10 +247,18 @@ class Search:
         return result
 
     def _definitions(self, regressors):
+        # Constant variance takes no variance regressors; by default it is left
+        # out with them, and wherever the model does not admit it.
         constant = self.constant_variance if self.constant_variance is not None else not regressors.get("volatility")
         volatilities = self.volatility + ((None,) if constant else ())
-        return [native_spec(CompositeSpec(*[part for part in (mean, vol, density) if part is not None]), regressors)
-                for mean, vol, density in product(self.mean, volatilities, self.density)]
+        definitions = []
+        for mean, vol, density in product(self.mean, volatilities, self.density):
+            definition = native_spec(CompositeSpec(*[part for part in (mean, vol, density) if part is not None]),
+                                     regressors)
+            if vol is None and self.constant_variance is None and not admitted(definition):
+                continue
+            definitions.append(definition)
+        return definitions
 
     def _predict(self, y, x, procedure, workers, hold_back, options, layers_):
         first = int(len(y)*(1-procedure.holdout))

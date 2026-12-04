@@ -47,7 +47,8 @@ public:
     static constexpr std::size_t adjoint_width = 4;  // below four local coordinates the forward recursion is cheaper
 
     explicit GarchVolatility(const ModelSpec& spec, std::size_t mean = 0) noexcept
-        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size())
+        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size()),
+          feedback_(Coupled && spec.mean.in_mean != InMean::none)
     {
     }
 
@@ -98,12 +99,12 @@ public:
             w.d[0] = 1.0;
             for (std::size_t k = 0; k < exog(); ++k) w.d[exog_begin() + k] = z[k];
             for (std::size_t i = 1, n = std::min(p(), t); i <= n; ++i) {
-                w.d[i] = w.e2[t - i];
-                if constexpr (Leverage) w.d[p() + i] = negative_indicator(w.e[t - i]) * w.e2[t - i];
+                w.d[i] += w.e2[t - i];  // += : with the variance in the mean earlier lags feed back here
+                if constexpr (Leverage) w.d[p() + i] += negative_indicator(w.e[t - i]) * w.e2[t - i];
                 if constexpr (Coupled) {
                     const double f = 2.0 * shock_weight(theta, w, t - i, i) * w.e[t - i];
-                    const double* de = w.de + ((t - i) % w.mean_slots) * mean();
-                    for (std::size_t a = 0; a < mean(); ++a) w.d[own() + a] += f * de[a];
+                    const double* de = w.de + ((t - i) % w.mean_slots) * coupling();
+                    for (std::size_t a = 0; a < coupling(); ++a) w.d[coupling_offset() + a] += f * de[a];
                 }
             }
             for (std::size_t j = 1, n = std::min(q(), t); j <= n; ++j) {
@@ -197,18 +198,24 @@ private:
     // Second-order terms of lag i (observation k) that involve the mean entries.
     void couple(const double* theta, VolatilityWork& w, std::size_t k, std::size_t i, VolatilityStep& out) const noexcept
     {
-        const std::size_t width = this->width(), o = own(), slot = k % w.mean_slots;
+        const std::size_t width = this->width(), o = coupling_offset(), m = coupling(), slot = k % w.mean_slots;
         const double e = w.e[k], c2 = 2.0 * shock_weight(theta, w, k, i);
-        const double* de = w.de + slot * mean();
-        const double* dde = w.dde ? w.dde + slot * packed_size(mean()) : nullptr;
+        const double* de = w.de + slot * m;
+        const double* dde = w.dde ? w.dde + slot * packed_size(m) : nullptr;
         if (Leverage && e == 0.0 && theta[p() + i] != 0.0) out.defined = std::min(out.defined, 1);
-        for (std::size_t a = 0; a < mean(); ++a) {
-            for (std::size_t b = a; b < mean(); ++b)
-                w.s[packed(width, o + a, o + b)] += c2 * (de[a] * de[b] + (dde ? e * dde[packed(mean(), a, b)] : 0.0));
-            w.s[packed(width, i, o + a)] += 2.0 * e * de[a];
-            if constexpr (Leverage) w.s[packed(width, p() + i, o + a)] += negative_indicator(e) * (2.0 * e) * de[a];
+        for (std::size_t a = 0; a < m; ++a) {
+            for (std::size_t b = a; b < m; ++b)
+                w.s[packed(width, o + a, o + b)] += c2 * (de[a] * de[b] + (dde ? e * dde[packed(m, a, b)] : 0.0));
+            add_pair(w.s, width, i, o + a, 2.0 * e * de[a]);
+            if constexpr (Leverage) add_pair(w.s, width, p() + i, o + a, negative_indicator(e) * (2.0 * e) * de[a]);
         }
     }
+
+    // The residual sensitivities the rings hold: the mean entries, or every
+    // local coordinate with the variance in the mean (runtime orders only).
+    [[nodiscard]] bool feedback() const noexcept { return M == std::dynamic_extent && feedback_; }
+    [[nodiscard]] std::size_t coupling() const noexcept { return feedback() ? width() : mean(); }
+    [[nodiscard]] std::size_t coupling_offset() const noexcept { return feedback() ? 0u : own(); }
 
     [[nodiscard]] std::size_t p() const noexcept { return P == std::dynamic_extent ? p_ : P; }
     [[nodiscard]] std::size_t q() const noexcept { return Q == std::dynamic_extent ? q_ : Q; }
@@ -219,6 +226,7 @@ private:
     [[nodiscard]] std::size_t exog() const noexcept { return P == std::dynamic_extent ? k_ : 0u; }
 
     std::size_t p_, q_, m_, k_;
+    bool feedback_;
 };
 
 }  // namespace scivolapi::detail

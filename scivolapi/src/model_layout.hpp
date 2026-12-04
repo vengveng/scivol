@@ -18,7 +18,7 @@ namespace scivolapi::detail {
 
 // Block structure of theta for a spec, and the chart that covers each entry.
 // theta = [mean | volatility | shapes] with
-//   mean        [const | ar_1..P | har_w.. | exog_1.. | ma_1..Q]
+//   mean        [const | ar_1..P | har_w.. | exog_1.. | archm | ma_1..Q]
 //   volatility  the family's block (see its VolatilityFamily), from `volatility`,
 //               ending with the variance regressors' coefficients (from `vexog`)
 // Three kinds of chart:
@@ -62,7 +62,7 @@ struct Layout {
     bool orthant = false;  // the simplex charted on the orthant (no stationarity condition)
     std::size_t p = 0, q = 0;
     std::size_t mean = 0;                                    // mean entries, from index 0
-    std::size_t ar = 0, har = 0, exog = 0, ma = 0;           // mean block starts
+    std::size_t ar = 0, har = 0, exog = 0, archm = 0, ma = 0;  // mean block starts
     std::size_t volatility = 0;                              // volatility block start
     std::size_t vexog = 0, vexog_count = 0;                  // variance regressor coefficients
     std::size_t shapes = 0, shape_count = 0, dimension = 0;
@@ -90,7 +90,8 @@ struct Layout {
         ar = spec.mean.constant ? 1u : 0u;
         har = ar + spec.mean.ar;
         exog = har + spec.mean.har.size();
-        ma = exog + spec.mean.exog.size();
+        archm = exog + spec.mean.exog.size();
+        ma = archm + (spec.mean.in_mean != InMean::none);
         volatility = mean;
         shapes = volatility + family->size(spec);
         vexog_count = spec.variance_exog.size();
@@ -100,7 +101,7 @@ struct Layout {
 
         if (spec.mean.constant) scalar_at(0, -inf, inf);
         stable_at(ar, spec.mean.ar, 1.0, "stationary AR polynomial");
-        for (std::size_t k = har; k < ma; ++k) scalar_at(k, -inf, inf);  // HAR and exogenous
+        for (std::size_t k = har; k < ma; ++k) scalar_at(k, -inf, inf);  // HAR, exogenous and in-mean
         stable_at(ma, spec.mean.ma, -1.0, "invertible MA polynomial");
         family->chart(spec, *this);
         const bool nonnegative = family->regressors_nonnegative();

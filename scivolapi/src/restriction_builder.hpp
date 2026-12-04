@@ -21,6 +21,9 @@ public:
     [[nodiscard]] const Model& parent() const noexcept { return parent_; }
     [[nodiscard]] const ModelSpec& spec() const noexcept { return parent_.spec(); }
 
+    // A child whose variance no longer moves with the data while it stays in
+    // the mean is not offered: archm is unidentified under that null and the
+    // test has no ordinary law. The returned restriction is then discarded.
     Restriction& add(const ModelSpec& child, std::string name, Removed removed, double fixed = 0.0);
     Restriction& add(const ModelSpec& child, std::string name, std::size_t index, RestrictionType type,
                      double fixed = 0.0)
@@ -31,6 +34,7 @@ public:
 private:
     const Model& parent_;
     std::vector<Restriction>& out_;
+    Restriction discarded_;
 };
 
 // Whether two polynomials (coefficients in increasing powers) have no common

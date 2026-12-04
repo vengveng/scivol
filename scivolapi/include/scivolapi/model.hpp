@@ -32,26 +32,40 @@ enum class DensityKind {
     variance_gamma,
 };
 
+// The conditional variance in the mean (ARCH-in-mean): the mean adds
+// archm * sigma_t (volatility) or archm * h_t (variance).
+enum class InMean { none, volatility, variance };
+
 // The conditional mean, one ARMAX equation:
-//   y_t = r_t' b + sum_{j<=ma} theta_j e_{t-j} + e_t,
+//   y_t = r_t' b + archm g(h_t) + sum_{j<=ma} theta_j e_{t-j} + e_t,
 // with the regressor row r_t = [1 (if constant), y_{t-1..t-ar}, HAR averages
-// mean(y_{t-1..t-w}) for each window w, exogenous x_t (contemporaneous)].
+// mean(y_{t-1..t-w}) for each window w, exogenous x_t (contemporaneous)] and,
+// in the mean, g(h) = sqrt(h) or h (no term without one).
 // The autoregressive part is either AR lags or HAR windows (AR(p) is HAR(1..p)).
 // Exogenous regressors are named; their coefficients carry the names.
 // No entries: the residuals are the data.
+//
+// With arma_errors (regression with ARMA errors, AR lags only, no variance in
+// the mean) the AR lags act on the regression's errors instead of y:
+//   u_t = y_t - c - beta' x_t,  u_t = sum_i phi_i u_{t-i} + sum_j theta_j e_{t-j} + e_t,
+// so beta is x's whole effect on y_t and c is y's mean. Same coefficients and
+// layout as the ARMAX equation; the residual is bilinear in (phi, c, beta).
 struct MeanSpec {
     bool constant = false;
     std::size_t ar = 0;
     std::vector<std::size_t> har;   // HAR windows, strictly increasing
     std::vector<std::string> exog;  // exogenous regressor names, in column order
     std::size_t ma = 0;
+    InMean in_mean = InMean::none;
+    bool arma_errors = false;
     bool operator==(const MeanSpec&) const = default;
 
+    // Entries of the regressor row r_t (the design).
     [[nodiscard]] std::size_t regressors() const noexcept
     {
         return (constant ? 1u : 0u) + ar + har.size() + exog.size();
     }
-    [[nodiscard]] std::size_t width() const noexcept { return regressors() + ma; }
+    [[nodiscard]] std::size_t width() const noexcept { return regressors() + (in_mean != InMean::none) + ma; }
     // Rows that only supply lags: the largest y lag a regressor uses.
     [[nodiscard]] std::size_t conditioning() const noexcept
     {
@@ -79,6 +93,9 @@ struct ModelCapabilities {
     bool likelihood_can_have_gradient_kinks = false; // moving residuals can cross a nondifferentiable likelihood face
     bool residual_kink_decomposition = false; // Jet can expose residual faces and their one-sided pieces
     std::size_t exact_variance_horizon = static_cast<std::size_t>(-1);  // horizons with exact variance forecasts
+    // Horizons with exact forecasts of y's mean and variance (one with the
+    // variance in the mean, whose E g(h) is not available in closed form).
+    std::size_t exact_mean_horizon = static_cast<std::size_t>(-1);
 };
 
 // What the user asked for. Compiled once into a Model.
@@ -106,6 +123,9 @@ struct ModelSpec {
         return names;
     }
     [[nodiscard]] std::size_t columns() const noexcept { return mean.exog.size() + variance_exog.size(); }
+    // Whether the variance moves with the data, by shocks (p >= 1) or variance
+    // regressors; the variance in the mean needs it to be identified.
+    [[nodiscard]] bool variance_moves() const noexcept { return p > 0 || !variance_exog.empty(); }
 };
 
 enum class RestrictionType { interior_equality, closed_boundary };
@@ -182,6 +202,9 @@ struct Sample {
     std::size_t first_scored = 0;  // conditioning rows
     std::vector<double> design;    // scored rows x regressors, row-major
     std::vector<double> variance_design;  // scored rows x variance regressors, row-major
+    // With ARMA errors: the mean regressors x of the ar rows before the first
+    // scored one (ar x exog, row-major), the errors' first lags.
+    std::vector<double> presample_exog;
 
     [[nodiscard]] std::size_t size() const noexcept { return y.size(); }
     [[nodiscard]] std::size_t scored() const noexcept { return y.size() - first_scored; }
@@ -284,8 +307,10 @@ public:
     // for APARCH); throws std::domain_error when theta is nonstationary.
     [[nodiscard]] std::vector<double> news_impact(std::span<const double> theta, std::span<const double> residuals,
                                                   double variance = std::numeric_limits<double>::quiet_NaN()) const;
-    // Stationary E[y] = intercept/(1-sum AR-sum HAR). NaN for an unstable
-    // implied AR polynomial or exogenous regressors whose means are unknown.
+    // Stationary E[y] = intercept/(1-sum AR-sum HAR), the intercept including
+    // archm E[h] with the variance in the mean. NaN for an unstable implied AR
+    // polynomial, exogenous regressors whose means are unknown, or sigma in
+    // the mean (E sigma is not available).
     [[nodiscard]] double unconditional_mean(std::span<const double> theta) const;
     // The innovation density at theta.
     [[nodiscard]] InnovationDensity innovation_density(std::span<const double> theta) const;

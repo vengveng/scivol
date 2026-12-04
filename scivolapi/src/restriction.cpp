@@ -19,6 +19,7 @@ namespace detail {
 
 Restriction& RestrictionBuilder::add(const ModelSpec& child, std::string name, Removed removed, double fixed)
 {
+    if (child.mean.in_mean != InMean::none && !child.variance_moves()) return discarded_ = Restriction{};
     const Model& parent = parent_;
     const Model reduced(child);
     const auto& names = parent.parameter_names();
@@ -114,6 +115,11 @@ std::vector<Restriction> Model::restrictions() const
     if (c.mean.ma) {
         --c.mean.ma;
         builder.add(c, "mean.ma", l.ma + c.mean.ma, T::interior_equality);
+    }
+    if (spec_.mean.in_mean != InMean::none) {
+        c = spec_;
+        c.mean.in_mean = InMean::none;
+        builder.add(c, "mean.archm", l.archm, T::interior_equality);
     }
     for (std::size_t i = 0; i < spec_.mean.exog.size(); ++i) {
         c = spec_;

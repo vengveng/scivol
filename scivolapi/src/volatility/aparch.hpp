@@ -44,7 +44,8 @@ template<bool Coupled = false, std::size_t P = std::dynamic_extent, std::size_t 
 class AparchVolatility {
 public:
     explicit AparchVolatility(const ModelSpec& spec, std::size_t mean = 0) noexcept
-        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size())
+        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size()),
+          feedback_(Coupled && spec.mean.in_mean != InMean::none)
     {
     }
 
@@ -122,8 +123,8 @@ public:
                 if constexpr (Coupled) {
                     const std::size_t k = t - i;
                     out.defined = std::min(out.defined, sh.defined);
-                    const double* de = w.de + (k % w.mean_slots) * mean();
-                    for (std::size_t a = 0; a < mean(); ++a) d[own() + a] += theta[i] * sh.e * de[a];
+                    const double* de = w.de + (k % w.mean_slots) * coupling();
+                    for (std::size_t a = 0; a < coupling(); ++a) d[coupling_offset() + a] += theta[i] * sh.e * de[a];
                 }
             }
             for (std::size_t j = 1, n = std::min(q(), t); j <= n; ++j) {
@@ -236,17 +237,17 @@ private:
     void couple(const double* theta, const VolatilityWork& w, std::size_t k, std::size_t i, const Shock& sl,
                 double* sec) const noexcept
     {
-        const std::size_t width = this->width(), o = own(), slot = k % w.mean_slots;
+        const std::size_t width = this->width(), o = coupling_offset(), m = coupling(), slot = k % w.mean_slots;
         const double alpha = theta[i];
-        const double* de = w.de + slot * mean();
-        const double* dde = w.dde ? w.dde + slot * packed_size(mean()) : nullptr;
-        for (std::size_t a = 0; a < mean(); ++a) {
-            for (std::size_t b = a; b < mean(); ++b)
+        const double* de = w.de + slot * m;
+        const double* dde = w.dde ? w.dde + slot * packed_size(m) : nullptr;
+        for (std::size_t a = 0; a < m; ++a) {
+            for (std::size_t b = a; b < m; ++b)
                 sec[packed(width, o + a, o + b)]
-                    += alpha * (sl.ee * de[a] * de[b] + (dde ? sl.e * dde[packed(mean(), a, b)] : 0.0));
-            sec[packed(width, i, o + a)] += sl.e * de[a];
-            sec[packed(width, p() + i, o + a)] += alpha * sl.eg * de[a];
-            sec[packed(width, delta_index(), o + a)] += alpha * sl.ed * de[a];
+                    += alpha * (sl.ee * de[a] * de[b] + (dde ? sl.e * dde[packed(m, a, b)] : 0.0));
+            add_pair(sec, width, i, o + a, sl.e * de[a]);
+            add_pair(sec, width, p() + i, o + a, alpha * sl.eg * de[a]);
+            add_pair(sec, width, delta_index(), o + a, alpha * sl.ed * de[a]);
         }
     }
 
@@ -258,8 +259,14 @@ private:
     [[nodiscard]] std::size_t exog_begin() const noexcept { return delta_index() + 1u; }
     // Compiled orders are instantiated only without variance regressors (kernel_with).
     [[nodiscard]] std::size_t exog() const noexcept { return P == std::dynamic_extent ? k_ : 0u; }
+    // The residual sensitivities the rings hold: the mean entries, or every
+    // local coordinate with the variance in the mean (runtime orders only).
+    [[nodiscard]] bool feedback() const noexcept { return M == std::dynamic_extent && feedback_; }
+    [[nodiscard]] std::size_t coupling() const noexcept { return feedback() ? width() : mean(); }
+    [[nodiscard]] std::size_t coupling_offset() const noexcept { return feedback() ? 0u : own(); }
 
     std::size_t p_, q_, m_, k_;
+    bool feedback_;
 };
 
 }  // namespace scivolapi::detail

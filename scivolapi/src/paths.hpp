@@ -54,6 +54,8 @@ template<class Volatility>
 PathStatus run_paths(const PathInput& in, PathBuffers& b)
 {
     const std::size_t m = in.layout.mean, k = in.spec.mean.regressors(), q = in.spec.mean.ma;
+    const InMean in_mean = in.spec.mean.in_mean;
+    const std::size_t ma = in.layout.ma;  // the first MA coefficient
     const double* theta = in.theta;
     Volatility volatility(in.spec, 0);
     if (!volatility.evaluable(theta + m) || !volatility.prepare(theta + m, 0)) return PathStatus::not_evaluable;
@@ -71,22 +73,43 @@ PathStatus run_paths(const PathInput& in, PathBuffers& b)
         for (std::size_t j = 0; j < kv; ++j) seed.variance_design[s * kv + j] = in.x[(in.lags + s) * columns + first + j];
     VolatilityStep step;
 
-    // Conditional mean of row s (after the lags): r_s' b + sum_j ma_j e_{s-j}.
+    // Conditional mean of row s (after the lags), given its variance h:
+    // r_s' b + archm g(h) + sum_j ma_j e_{s-j}; with ARMA errors
+    // R(x_t) + sum_i phi_i (y_{t-i} - R(x_{t-i})) + sum_j ma_j e_{s-j}.
     double row[Layout::max_mean];
-    auto mean = [&](std::size_t s) {
-        regressor_row(in.spec.mean, b.y, in.x, columns, in.lags + s, row);
+    const std::size_t constant = in.spec.mean.constant ? 1 : 0, kx = in.spec.mean.exog.size();
+    auto regression = [&](std::size_t t) {  // R(x_t) = c + beta' x_t, t absolute
+        double v = constant ? theta[0] : 0.0;
+        for (std::size_t j = 0; j < kx; ++j) v += theta[in.layout.exog + j] * in.x[t * columns + j];
+        return v;
+    };
+    auto mean = [&](std::size_t s, double h) {
+        const std::size_t t = in.lags + s;
+        regressor_row(in.spec.mean, b.y, in.x, columns, t, row);
         double mu = 0.0;
-        for (std::size_t i = 0; i < k; ++i) mu += row[i] * theta[i];
-        for (std::size_t j = 1, n = std::min(q, s); j <= n; ++j) mu += theta[k + j - 1] * b.e[s - j];
+        if (in.spec.mean.arma_errors) {
+            mu = regression(t);
+            for (std::size_t i = 1; i <= in.spec.mean.ar; ++i)
+                mu += theta[in.layout.ar + i - 1] * (b.y[t - i] - regression(t - i));
+        } else {
+            for (std::size_t i = 0; i < k; ++i) mu += row[i] * theta[i];
+        }
+        switch (in_mean) {
+        case InMean::none: break;
+        case InMean::volatility: mu += theta[in.layout.archm] * std::sqrt(h); break;
+        case InMean::variance: mu += theta[in.layout.archm] * h; break;
+        }
+        for (std::size_t j = 1, n = std::min(q, s); j <= n; ++j) mu += theta[ma + j - 1] * b.e[s - j];
         return mu;
     };
 
+    // h_s depends on residuals before s only, so each row steps the variance first.
     for (std::size_t s = 0; s < in.observed; ++s) {
-        const double e = b.y[in.lags + s] - mean(s);
+        if (!volatility.step(theta + m, seed, s, 0, w, step)) return PathStatus::numerical_range;
+        const double e = b.y[in.lags + s] - mean(s, step.h);
         if (!std::isfinite(e)) return PathStatus::numerical_range;
         b.e[s] = e;
         b.e2[s] = e * e;
-        if (!volatility.step(theta + m, seed, s, 0, w, step)) return PathStatus::numerical_range;
     }
     for (std::size_t p = 0; p < in.paths; ++p) {
         const double* z = in.z + p * in.future;
@@ -94,7 +117,7 @@ PathStatus run_paths(const PathInput& in, PathBuffers& b)
         for (std::size_t f = 0; f < in.future; ++f) {
             const std::size_t s = in.observed + f;
             if (!volatility.step(theta + m, seed, s, 0, w, step)) return PathStatus::numerical_range;
-            const double mu = mean(s), e = std::sqrt(step.h) * z[f], y = mu + e;
+            const double mu = mean(s, step.h), e = std::sqrt(step.h) * z[f], y = mu + e;
             if (!std::isfinite(y)) return PathStatus::numerical_range;
             b.e[s] = e;
             b.e2[s] = e * e;

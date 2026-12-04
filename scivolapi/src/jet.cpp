@@ -226,6 +226,10 @@ bool Jet::residual_faces(std::span<const double> theta, double radius, KinkOutpu
         || out.residuals.size() < n || out.normals.size() < n*d
         || (!out.curvatures.empty() && out.curvatures.size() < n*d*d))
         return false;
+    // Faces in the ARMAX equation's own entries only: with the variance in the
+    // mean a residual's face involves the whole recursion, and with ARMA errors
+    // it is curved (capabilities().residual_kink_decomposition).
+    if (model_.spec().mean.in_mean != InMean::none || model_.spec().mean.arma_errors) return false;
     const bool fixed = radius < 0;
     const std::size_t selected = fixed ? out.count : 0;
     if (!fixed) { out.count = 0; out.supported = true; }

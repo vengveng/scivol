@@ -172,19 +172,21 @@ std::span<const double> view(const Matrix& m) { return {m.data(), m.shape(0) * m
 
 // Pickle state of a specification (Models are rebuilt from it).
 using SpecState = std::tuple<bool, std::size_t, std::vector<std::size_t>, std::vector<std::string>, std::size_t, int,
-                             std::size_t, std::size_t, int, int, std::vector<std::string>>;
+                             std::size_t, std::size_t, int, int, std::vector<std::string>, int, bool>;
 
 SpecState spec_state(const ModelSpec& s)
 {
     return {s.mean.constant, s.mean.ar, s.mean.har, s.mean.exog, s.mean.ma, static_cast<int>(s.volatility), s.p, s.q,
-            static_cast<int>(s.density), static_cast<int>(s.stationarity), s.variance_exog};
+            static_cast<int>(s.density), static_cast<int>(s.stationarity), s.variance_exog,
+            static_cast<int>(s.mean.in_mean), s.mean.arma_errors};
 }
 
 ModelSpec spec_from(const SpecState& t)
 {
     ModelSpec s;
     std::tie(s.mean.constant, s.mean.ar, s.mean.har, s.mean.exog, s.mean.ma, std::ignore, s.p, s.q, std::ignore,
-             std::ignore, s.variance_exog) = t;
+             std::ignore, s.variance_exog, std::ignore, s.mean.arma_errors) = t;
+    s.mean.in_mean = static_cast<InMean>(std::get<11>(t));
     s.volatility = static_cast<VolatilityKind>(std::get<5>(t));
     s.density = static_cast<DensityKind>(std::get<8>(t));
     s.stationarity = static_cast<Stationarity>(std::get<9>(t));
@@ -334,6 +336,10 @@ NB_MODULE(_scivolapi, m)
         .value("covariance", Stationarity::covariance)
         .value("integrated", Stationarity::integrated)
         .value("none", Stationarity::none);
+    nb::enum_<InMean>(m, "InMean")
+        .value("none", InMean::none)
+        .value("volatility", InMean::volatility)
+        .value("variance", InMean::variance);
     nb::enum_<DensityKind>(m, "DensityKind")
         .value("normal", DensityKind::normal)
         .value("student_t", DensityKind::student_t)
@@ -361,6 +367,8 @@ NB_MODULE(_scivolapi, m)
         .def_rw("har", &MeanSpec::har)
         .def_rw("exog", &MeanSpec::exog)
         .def_rw("ma", &MeanSpec::ma)
+        .def_rw("in_mean", &MeanSpec::in_mean)
+        .def_rw("arma_errors", &MeanSpec::arma_errors)
         .def_prop_ro("conditioning", &MeanSpec::conditioning);
 
     nb::class_<ModelSpec>(m, "ModelSpec")
@@ -715,7 +723,8 @@ NB_MODULE(_scivolapi, m)
         .def_ro("density_free_recursion", &ModelCapabilities::density_free_recursion)
         .def_ro("likelihood_can_have_gradient_kinks", &ModelCapabilities::likelihood_can_have_gradient_kinks)
         .def_ro("residual_kink_decomposition", &ModelCapabilities::residual_kink_decomposition)
-        .def_ro("exact_variance_horizon", &ModelCapabilities::exact_variance_horizon);
+        .def_ro("exact_variance_horizon", &ModelCapabilities::exact_variance_horizon)
+        .def_ro("exact_mean_horizon", &ModelCapabilities::exact_mean_horizon);
     nb::class_<InnovationDensity>(m, "InnovationDensity")
         .def("__getstate__", [](const InnovationDensity& d) { return std::make_tuple(static_cast<int>(d.density), d.shape); })
         .def("__setstate__", [](InnovationDensity& self, const std::tuple<int, std::vector<double>>& state) {
@@ -839,7 +848,8 @@ NB_MODULE(_scivolapi, m)
             return nb::make_tuple(s.mean.constant, s.mean.ar, nb::tuple(nb::cast(s.mean.har)),
                                   nb::tuple(nb::cast(s.mean.exog)), s.mean.ma, static_cast<int>(s.volatility), s.p, s.q,
                                   static_cast<int>(s.density), static_cast<int>(s.stationarity),
-                                  nb::tuple(nb::cast(s.variance_exog)));
+                                  nb::tuple(nb::cast(s.variance_exog)), static_cast<int>(s.mean.in_mean),
+                                  s.mean.arma_errors);
         })
         .def_prop_ro("constant_variance", &Model::constant_variance)
         .def_prop_ro("components", [](const Model& m) {
@@ -847,11 +857,17 @@ NB_MODULE(_scivolapi, m)
             nb::list out;
             nb::dict kw;
             kw["constant"] = s.mean.constant;
+            switch (s.mean.in_mean) {
+            case InMean::none: break;
+            case InMean::volatility: kw["in_mean"] = "volatility"; break;
+            case InMean::variance: kw["in_mean"] = "variance"; break;
+            }
             if (!s.mean.har.empty()) {
                 kw["q"] = s.mean.ma;
                 out.append(nb::make_tuple("HAR", nb::make_tuple(s.mean.har), kw));
             } else if (s.mean.width()) {
-                out.append(nb::make_tuple("ARMA", nb::make_tuple(s.mean.ar, s.mean.ma), kw));
+                const char* mean = s.mean.arma_errors ? "RegARMA" : "ARMA";
+                out.append(nb::make_tuple(mean, nb::make_tuple(s.mean.ar, s.mean.ma), kw));
             }
             if (const char* vol = detail::volatility_family(s.volatility).component()) {
                 nb::dict settings;

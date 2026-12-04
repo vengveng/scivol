@@ -1,6 +1,7 @@
 #include <scivolapi/simulate.hpp>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <string>
 
@@ -126,13 +127,6 @@ Simulation simulate_series(const Model& model, std::span<const double> theta, st
         return total / static_cast<double>(horizon);
     };
 
-    // Unconditional mean: (c + xbar' b) / (1 - sum of the AR polynomial).
-    double level = spec.mean.constant ? theta[0] : 0.0, ar = 0.0;
-    for (std::size_t i = 0; i < spec.mean.exog.size(); ++i) level += theta[layout.exog + i] * average(i);
-    for (std::size_t i = 0; i < spec.mean.ar; ++i) ar += theta[layout.ar + i];
-    for (std::size_t k = 0; k < spec.mean.har.size(); ++k) ar += theta[layout.har + k];
-    level /= 1.0 - ar;
-
     // Unconditional variance, with the variance regressors at their average
     // over x as part of the intercept. A nonstationary recursion (admitted by
     // an integrated or absent stationarity declaration) has none to start from.
@@ -143,6 +137,20 @@ Simulation simulate_series(const Model& model, std::span<const double> theta, st
     }
     const double seed = layout.family->simulation_seed(layout, level_theta.data());
     if (!std::isfinite(seed) || !(seed > 0.0)) throw std::domain_error("the unconditional variance is not representable");
+
+    // The pre-sample level: (c + xbar' b + archm g(seed)) / (1 - sum of the AR
+    // polynomial), the unconditional mean when the variance does not enter it;
+    // with ARMA errors c + xbar' b.
+    double level = spec.mean.constant ? theta[0] : 0.0, ar = 0.0;
+    for (std::size_t i = 0; i < spec.mean.exog.size(); ++i) level += theta[layout.exog + i] * average(i);
+    switch (spec.mean.in_mean) {
+    case InMean::none: break;
+    case InMean::volatility: level += theta[layout.archm] * std::sqrt(seed); break;
+    case InMean::variance: level += theta[layout.archm] * seed; break;
+    }
+    for (std::size_t i = 0; i < spec.mean.ar; ++i) ar += theta[layout.ar + i];
+    for (std::size_t k = 0; k < spec.mean.har.size(); ++k) ar += theta[layout.har + k];
+    if (!spec.mean.arma_errors) level /= 1.0 - ar;
 
     std::vector<double> lagged_x(lags * columns, 0.0);
     lagged_x.insert(lagged_x.end(), x.begin(), x.end());
@@ -159,8 +167,9 @@ Forecast forecast(const Model& model, std::span<const double> theta, std::span<c
     const Sample sample = model.prepare(y, x);
     const std::vector<double> rows = joined(x, future_x);
     const std::vector<double> zero(horizon, 0.0);
-    // With zero innovations the generated mean is E[y_{T+k}] (the mean is linear);
-    // the first variance is the exact one-step forecast.
+    // With zero innovations the generated mean is E[y_{T+k}] where the mean is
+    // linear in the residuals (up to exact_mean_horizon); the first variance is
+    // the exact one-step forecast.
     const Run filtered = run(model, theta, {y.begin(), y.end()}, rows, sample.variance_seed, sample.first_scored,
                              horizon, zero, 1);
 
@@ -170,6 +179,7 @@ Forecast forecast(const Model& model, std::span<const double> theta, std::span<c
     // Exact horizons from the model's closed form (one step ahead it is the
     // filter's next variance); beyond them, averages over the supplied paths.
     const std::size_t exact = std::min(horizon, model.capabilities().exact_variance_horizon);
+    const std::size_t exact_mean = std::min(horizon, model.capabilities().exact_mean_horizon);
     // delta' z of each forecast row, added to the variance state's intercept.
     std::vector<double> terms;
     if (const std::size_t kv = layout.vexog_count) {
@@ -182,24 +192,37 @@ Forecast forecast(const Model& model, std::span<const double> theta, std::span<c
     const detail::FilteredPaths past{filtered.e, filtered.h, filtered.state, filtered.observed,
                                      filtered.paths.variance[0], terms};
     layout.family->variance_forecast(layout, theta.data(), past, {f.residual_variance.data(), exact});
-    if (horizon > exact) {
+    Simulation s;
+    if (horizon > std::min(exact, exact_mean)) {
         require(paths > 0 && z.size() == paths * horizon,
-                "variance forecasts beyond the exact horizons need paths x horizon innovations");
-        const Simulation s = run(model, theta, {y.begin(), y.end()}, rows, sample.variance_seed, sample.first_scored,
-                                 horizon, z, paths)
-                                 .paths;
-        for (std::size_t k = exact; k < horizon; ++k) {
-            double total = 0.0;
-            for (std::size_t p = 0; p < paths; ++p) total += s.variance[p * horizon + k];
-            f.residual_variance[k] = total / static_cast<double>(paths);
-        }
+                "forecasts beyond the exact horizons need paths x horizon innovations");
+        s = run(model, theta, {y.begin(), y.end()}, rows, sample.variance_seed, sample.first_scored, horizon, z, paths)
+                .paths;
         f.simulated = true;
     }
+    auto average = [&](const std::vector<double>& v, std::size_t k) {
+        double total = 0.0;
+        for (std::size_t p = 0; p < paths; ++p) total += v[p * horizon + k];
+        return total / static_cast<double>(paths);
+    };
+    for (std::size_t k = exact; k < horizon; ++k) f.residual_variance[k] = average(s.variance, k);
 
+    // y's variance from the psi weights while the mean is linear in the
+    // residuals. Beyond, with the variance in the mean, from the paths'
+    // conditional means mu: E y = E mu and Var y = E h + Var mu, the residual
+    // having conditional mean zero (far less noisy than the moments of y).
     const std::vector<double> psi = psi_weights(spec, layout, theta.data(), horizon);
     f.variance.assign(horizon, 0.0);
-    for (std::size_t k = 0; k < horizon; ++k)
+    for (std::size_t k = 0; k < exact_mean; ++k)
         for (std::size_t j = 0; j <= k; ++j) f.variance[k] += psi[j] * psi[j] * f.residual_variance[k - j];
+    for (std::size_t k = exact_mean; k < horizon; ++k) {
+        const double mu = average(s.mean, k);
+        double total = 0.0;
+        for (std::size_t p = 0; p < paths; ++p) total += (s.mean[p * horizon + k] - mu) * (s.mean[p * horizon + k] - mu);
+        f.mean[k] = mu;
+        f.variance[k] = f.residual_variance[k]
+            + (paths > 1 ? total / static_cast<double>(paths - 1) : std::numeric_limits<double>::quiet_NaN());
+    }
     return f;
 }
 

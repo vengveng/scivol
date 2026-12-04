@@ -37,16 +37,18 @@ struct Forecast {
     std::vector<double> mean;               // E[y_{T+k} | y_1..T]
     std::vector<double> residual_variance;  // E[h_{T+k} | y_1..T] = E[e_{T+k}^2 | y_1..T]
     std::vector<double> variance;           // Var[y_{T+k} | y_1..T] = sum_j psi_j^2 E[h_{T+k-j}]
-    bool simulated = false;                 // residual variances beyond the exact horizons are path averages
+    bool simulated = false;                 // some horizons are path averages
 };
 
-// Forecasts for k = 1..horizon after the sample (y, x). Exact for the mean, for
-// its variance given the residual variances, and for the residual variances up
-// to ModelCapabilities::exact_variance_horizon (GARCH, GJR and EGARCH: every
-// horizon, EGARCH through the density's exponential moments with
-// std::domain_error where those are infinite; APARCH: one step). Beyond that
-// horizon z (paths x horizon standardized draws) is required and the residual
-// variances are averages over the paths.
+// Forecasts for k = 1..horizon after the sample (y, x). The residual variances
+// are exact up to ModelCapabilities::exact_variance_horizon (GARCH, GJR and
+// EGARCH: every horizon, EGARCH through the density's exponential moments with
+// std::domain_error where those are infinite; APARCH: one step); y's mean and
+// variance up to exact_mean_horizon (every horizon, the variance from the
+// residual variances through the psi weights; one step with the variance in
+// the mean). Beyond either horizon z (paths x horizon standardized draws) is
+// required: residual variances are then path averages, y's mean the average of
+// the paths' conditional means mu and its variance E h + the sample variance of mu.
 Forecast forecast(const Model& model, std::span<const double> theta, std::span<const double> y,
                   std::span<const double> x, std::span<const double> future_x, std::size_t horizon,
                   std::span<const double> z = {}, std::size_t paths = 0);

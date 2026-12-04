@@ -25,7 +25,7 @@ namespace scivolapi::detail {
 struct VolatilityShape {
     std::size_t width = 0;       // the recursion's local coordinates: own block plus mean entries
     std::size_t slots = 0;       // volatility ring slots
-    std::size_t mean = 0;        // mean entries
+    std::size_t mean = 0;        // residual sensitivities: the mean entries, or `width` with the variance in the mean
     std::size_t mean_slots = 1;  // mean ring slots
     bool adjoint = false;        // per-row history for the adjoint Hessian (GARCH, GJR; linear mean)
 };
@@ -38,14 +38,15 @@ template<class Volatility>
 VolatilityShape volatility_shape(const ModelSpec& spec) noexcept
 {
     const std::size_t m = spec.mean.width();
+    const bool feedback = spec.mean.in_mean != InMean::none;
     const Volatility volatility(spec, 0);
     VolatilityShape v;
     v.width = volatility.own() + m;
     v.slots = volatility.ring_slots();
-    v.mean = m;
+    v.mean = feedback ? v.width : m;
     v.mean_slots = std::max(spec.p, spec.mean.ma) + 1u;  // the current row and the lags read back
     if constexpr (requires { Volatility::adjoint_width; })
-        v.adjoint = spec.mean.ma == 0 && v.width >= Volatility::adjoint_width;
+        v.adjoint = spec.mean.ma == 0 && !feedback && v.width >= Volatility::adjoint_width;
     return v;
 }
 
@@ -157,28 +158,40 @@ inline bool all_finite(const double* x, std::size_t n) noexcept
 // The second-order terms are summed by SecondOrder and enter H after the pass.
 // Sensitive: also write per-row d log h / d theta and d e / d theta (diagnostics only;
 // a compile-time choice, so the fitting loops carry no per-row branch for them).
+template<class Mean>
+inline constexpr bool feedback_mean = [] {
+    if constexpr (Mean::present) return Mean::feedback;
+    else return false;
+}();
+
 template<class Mean, class Volatility, class Density, int Order = -1, bool Sensitive = false>
 ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
 {
     constexpr bool coupled = Mean::present;
+    constexpr bool feedback = feedback_mean<Mean>;  // the variance in the mean
     constexpr std::size_t shapes = Density::shapes;
     constexpr bool variance_curvature = requires { Volatility::variance_curvature; };
     ThetaResult result;
-    const Mean mean = [&] {
-        if constexpr (coupled) return Mean(in.spec.mean);
-        else return Mean{};
-    }();
     const std::size_t m = [&] {  // the layout's mean entries, a constant for compiled widths
-        if constexpr (coupled) return mean.width();
+        if constexpr (feedback) return in.layout.mean;
+        else if constexpr (coupled) return Mean(in.spec.mean).width();
         else return std::size_t{0};
     }();
     Volatility volatility(in.spec, m);
+    const Mean mean = [&] {
+        if constexpr (feedback) return Mean(in.spec.mean, volatility.own(), volatility.width());
+        else if constexpr (coupled) return Mean(in.spec.mean);
+        else return Mean{};
+    }();
     const double* theta = in.theta;
     const int order = Order < 0 ? in.order : Order;
     const std::size_t n = in.sample.scored();
     const std::size_t own = volatility.own(), w = volatility.width();
     const std::size_t dim = in.layout.dimension;
     const std::size_t sh = own + m + shapes > dim ? own - shapes : own + m;  // first shape, local order
+    // The residual sensitivities: the mean entries from own, or with the
+    // variance in the mean every local coordinate.
+    const std::size_t cw = feedback ? w : m, co = feedback ? 0 : own;
 
     typename Density::Prepared density;
     if (!volatility.evaluable(theta + m) || !Density::prepare(theta + in.layout.shapes, order, density)
@@ -190,7 +203,7 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
     double* hp = coupled ? work.lhp : work.hp;
     if (order >= 1) std::fill_n(g, dim, 0.0);
     if (order >= 2) std::fill_n(hp, packed_size(dim), 0.0);
-    SecondOrder second(work.second, w, m, shapes);
+    SecondOrder second(work.second, w, cw, shapes);
     if (order >= 2) second.clear();
     if constexpr (coupled) work.vol.dde = mean.linear() ? nullptr : work.mean.dde;
     // A linear recursion accumulates sum_t (l_lambda / h_t) d2h_t by the adjoint
@@ -219,16 +232,20 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
     const double* l1 = work.vol.l1;
     const double* l2 = work.vol.l2;
     if constexpr (Sensitive) work.vol.kink_sign = in.kink_sign;
+    // Row t's residual, final once it is formed: kink rows held at zero.
+    auto residual_formed = [&](std::size_t t) {
+        if constexpr (Sensitive) {
+            if (in.kink_sign && std::isfinite(in.kink_sign[t])) {
+                work.e[t] = 0;
+                work.e2[t] = 0;
+            }
+        }
+        return std::isfinite(work.e[t]);
+    };
     for (std::size_t t = 0; t < n; ++t) {
         if constexpr (coupled) {
-            mean.step(theta, in.sample, t, order, work.mean);
-            if constexpr (Sensitive) {
-                if (in.kink_sign && std::isfinite(in.kink_sign[t])) {
-                    work.e[t] = 0;
-                    work.e2[t] = 0;
-                }
-            }
-            if (!std::isfinite(work.e[t])) {
+            mean.step(theta, in.sample, t, order, work.mean);  // with feedback, the part without h_t
+            if (!feedback && !residual_formed(t)) {
                 result.status = Status::numerical_range;
                 return result;
             }
@@ -236,6 +253,14 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
         if (!volatility.step(theta + m, in.sample, t, order, work.vol, step)) {
             result.status = Status::numerical_range;
             return result;
+        }
+        if constexpr (feedback) {
+            const double* curvature = variance_curvature ? work.vol.s : work.vol.l2;
+            mean.template complete<variance_curvature>(theta, t, order, step.h, work.vol.l1, curvature, work.mean);
+            if (!residual_formed(t)) {
+                result.status = Status::numerical_range;
+                return result;
+            }
         }
 
         const double inv_sigma = step.inv_sigma, x = work.e[t] * inv_sigma;
@@ -248,8 +273,8 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
         [[maybe_unused]] const double* dde = nullptr;
         if constexpr (coupled) {
             const std::size_t slot = t % work.mean.slots;
-            de = work.mean.de + slot * m;
-            if (!mean.linear()) dde = work.mean.dde + slot * packed_size(m);
+            de = work.mean.de + slot * cw;
+            if (!mean.linear()) dde = work.mean.dde + slot * packed_size(cw);
         }
         if (Sensitive && in.log_variance_sensitivities != nullptr) {
             double* row = in.log_variance_sensitivities + t * dim;
@@ -260,13 +285,14 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
         if (Sensitive && in.residual_sensitivities != nullptr) {
             double* row = in.residual_sensitivities + t * dim;
             std::fill_n(row, dim, 0.0);
-            if constexpr (coupled) std::copy_n(de, m, row);
+            if constexpr (coupled)
+                for (std::size_t a = 0; a < cw; ++a) row[index(co + a)] = de[a];
             residual_defined = residual_defined && all_finite(row, dim);
         }
         if (order >= 1) {
             for (std::size_t a = 0; a < w; ++a) g[a] += l.lam * l1[a];
             if constexpr (coupled)
-                for (std::size_t a = 0; a < m; ++a) g[own + a] += l.e * de[a];
+                for (std::size_t a = 0; a < cw; ++a) g[co + a] += l.e * de[a];
             for (std::size_t i = 0; i < shapes; ++i) g[sh + i] += l.s[i];
         }
         if (in.scores != nullptr) {  // this row's terms of g, plus its share of the constant
@@ -274,7 +300,7 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
             std::fill_n(row, dim, 0.0);
             for (std::size_t a = 0; a < w; ++a) row[index(a)] += l.lam * l1[a];
             if constexpr (coupled)
-                for (std::size_t a = 0; a < m; ++a) row[index(own + a)] += l.e * de[a];
+                for (std::size_t a = 0; a < cw; ++a) row[index(co + a)] += l.e * de[a];
             for (std::size_t i = 0; i < shapes; ++i) row[index(sh + i)] += l.s[i] + c.s[i];
         }
         if (order >= 2) {
@@ -291,7 +317,7 @@ ThetaResult assemble(const AssembleInput& in, Work& work, double& value)
         }
     }
 
-    if (order >= 2) second.add_to(hp, dim, own, sh);
+    if (order >= 2) second.add_to(hp, dim, co, sh);
     if constexpr (requires { Volatility::adjoint_hessian; })
         if (adjoint) volatility.accumulate_second(theta + m, in.sample, work.vol, n, hp, dim);
 
@@ -351,10 +377,13 @@ Kernel kernel(const ModelSpec& spec) noexcept
 // The loop for a density with the spec's volatility recursion, with or without
 // a mean, at runtime orders. Branches: the family's explicit residual-kink
 // variant where it has one.
-template<class Density, bool Coupled, bool Branches = false>
+template<class Density, bool Coupled, bool Branches = false, class Mean = std::conditional_t<Coupled, ArmaxMean<>, NoMean>>
 Kernel kernel_runtime(const ModelSpec& spec) noexcept
 {
-    using Mean = std::conditional_t<Coupled, ArmaxMean<>, NoMean>;
+    if constexpr (Coupled && std::is_same_v<Mean, ArmaxMean<>>) {
+        if (spec.mean.in_mean != InMean::none) return kernel_runtime<Density, true, false, ArchmMean>(spec);
+        if (spec.mean.arma_errors) return kernel_runtime<Density, true, false, RegressionMean>(spec);
+    }
     return with_recursions(spec.volatility, [&]<class F>() -> Kernel {
         if constexpr (Branches && F::branches) {
             using Volatility = typename F::template Branches<Density, Coupled>;
@@ -410,8 +439,9 @@ Kernel kernel_compiled(const ModelSpec& spec) noexcept
 template<class Density>
 Kernel kernel_with(const ModelSpec& spec) noexcept
 {
-    // Compiled orders have no variance regressors: their widths are constants.
-    if (!spec.variance_exog.empty())
+    // Compiled orders have no variance regressors, no variance in the mean and
+    // no ARMA errors: their widths are constants and their means ARMAX.
+    if (!spec.variance_exog.empty() || spec.mean.in_mean != InMean::none || spec.mean.arma_errors)
         return spec.mean.width() ? kernel_runtime<Density, true>(spec) : kernel_runtime<Density, false>(spec);
     if (spec.p == 1 && spec.q == 1 && spec.mean.constant && spec.mean.ar == 1 && spec.mean.ma == 1
         && spec.mean.har.empty() && spec.mean.exog.empty()) {

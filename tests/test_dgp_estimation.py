@@ -2867,6 +2867,91 @@ def test_variance_regressor_recovery(family):
 
 
 # -----------------------------------------------------------------------------
+# The variance in the mean (ARCH-in-mean), simulated independently of the library
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("family,form", [("GARCH", "volatility"), ("GJR", "variance"), ("EGARCH", "volatility"),
+                                         ("APARCH", "variance")])
+def test_variance_in_mean_recovery(family, form):
+    from scivol import APARCH, ARMA, EGARCH, GARCH, GJRGARCH, StudentT
+
+    rng = np.random.default_rng(2718)
+    n, burn = 5000, 300
+    shocks = rng.standard_t(8, n + burn) * np.sqrt(6 / 8)
+    phi, theta_ma, archm = 0.2, 0.1, 0.25 if form == "volatility" else 0.15
+    truth_mean = [0.02, phi, archm, theta_ma]  # const, ar[1], archm, ma[1]
+    truth_volatility = {"GARCH": [0.05, 0.08, 0.88], "GJR": [0.05, 0.03, 0.09, 0.87],
+                        "EGARCH": [0.0, 0.15, -0.07, 0.96], "APARCH": [0.04, 0.08, 0.3, 0.88, 1.4]}[family]
+    y = np.zeros(n + burn)
+    state, e_previous, y_previous = 1.0, 0.0, 0.0
+    for t in range(n + burn):
+        if family == "GARCH":
+            omega, alpha, beta = truth_volatility
+            state = omega + alpha * e_previous ** 2 + beta * state if t else 1.0
+            h = state
+        elif family == "GJR":
+            omega, alpha, gamma, beta = truth_volatility
+            state = omega + (alpha + gamma * (e_previous < 0)) * e_previous ** 2 + beta * state if t else 1.0
+            h = state
+        elif family == "EGARCH":
+            omega, alpha, gamma, beta = truth_volatility
+            u = e_previous / np.sqrt(np.exp(state)) if t else 0.0
+            state = omega + alpha * (abs(u) - np.sqrt(2 / np.pi)) + gamma * u + beta * state if t else 0.0
+            h = np.exp(state)
+        else:
+            omega, alpha, gamma, beta, delta = truth_volatility
+            state = omega + alpha * (abs(e_previous) - gamma * e_previous) ** delta + beta * state if t else 1.0
+            h = state ** (2 / delta)
+        e = np.sqrt(h) * shocks[t]
+        g = np.sqrt(h) if form == "volatility" else h
+        y[t] = truth_mean[0] + phi * y_previous + archm * g + theta_ma * e_previous + e
+        e_previous, y_previous = e, y[t]
+    y = y[burn:]
+    volatility = {"GARCH": GARCH, "GJR": GJRGARCH, "EGARCH": EGARCH, "APARCH": APARCH}[family](1, 1)
+    spec = ARMA(1, 1, in_mean=form) + volatility + StudentT()
+    result = spec.fit(y)
+    assert result.success, result.convergence_message
+    assert list(result.params.index[:4]) == ["const", "ar[1]", "archm", "ma[1]"]
+    truth = np.r_[truth_mean, truth_volatility, 1 / 8]
+    # APARCH's delta and gamma are weakly identified: judge every estimate by its standard error.
+    distance = np.abs(result.params.to_numpy() - truth) / result.std_errors.to_numpy()
+    assert np.all(distance < 3.5), dict(zip(result.params.index, distance.round(2)))
+    assert result.log_likelihood >= spec.loglikelihood(y, truth) - 1e-6
+
+
+# -----------------------------------------------------------------------------
+# Regression with ARMA errors, simulated independently of the library
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("volatility", ("GJR", "constant"))
+def test_regression_with_arma_errors_recovery(volatility):
+    from scivol import GJRGARCH, RegARMA, StudentT
+
+    rng = np.random.default_rng(1618)
+    n = 5000
+    x = np.column_stack([rng.standard_normal(n), np.cumsum(rng.standard_normal(n)) * 0.05])
+    c, beta, phi, theta_ma = 0.5, np.array([0.4, -1.0]), np.array([0.5, 0.2]), 0.3
+    shocks = rng.standard_t(7, n) * np.sqrt(5 / 7)
+    y, u, e, h = np.zeros(n), np.zeros(n), np.zeros(n), 1.0
+    for t in range(n):
+        if volatility == "GJR":
+            h = 0.05 + (0.04 + 0.08 * (e[t - 1] < 0)) * e[t - 1] ** 2 + 0.88 * h if t else 1.0
+        e[t] = np.sqrt(h) * shocks[t]
+        u[t] = e[t] + theta_ma * (e[t - 1] if t else 0.0) + sum(phi[i] * u[t - 1 - i] for i in range(2) if t > i)
+        y[t] = c + x[t] @ beta + u[t]
+    spec = RegARMA(2, 1) + GJRGARCH(1, 1) + StudentT() if volatility == "GJR" else RegARMA(2, 1) + StudentT()
+    result = spec.fit(y[200:], x=x[200:])
+    assert result.success, result.convergence_message
+    variance = [0.05, 0.04, 0.08, 0.88] if volatility == "GJR" else [1.0]
+    truth = np.r_[c, phi, beta, theta_ma, variance, 1 / 7]
+    distance = np.abs(result.params.to_numpy() - truth) / result.std_errors.to_numpy()
+    assert np.all(distance < 3.5), dict(zip(result.params.index, distance.round(2)))
+    assert result.log_likelihood >= spec.loglikelihood(y[200:], truth, x=x[200:]) - 1e-6
+
+
+# -----------------------------------------------------------------------------
 # Run tests directly
 # -----------------------------------------------------------------------------
 

@@ -2,6 +2,8 @@
 
 #include <cstddef>
 
+#include "../detail/numeric.hpp"
+
 // The volatility recursion concept. A recursion depends on its own leading block of
 // theta (`own()` entries from its first parameter on; EGARCH's includes the shapes)
 // and advances one observation at a time:
@@ -33,7 +35,10 @@
 //
 // Coupled recursions (a mean model is present) differentiate through the past
 // residuals as well, using d e_k / d(mean) and d2 e_k / d(mean)^2 from the mean
-// rings. Where the innovation term has a genuine kink at e_k = 0 (GJR's
+// rings. With the variance in the mean (feedback) the residuals move with every
+// local coordinate: the rings then hold de_k over all `width` coordinates, from
+// local index 0 (coupling() entries from coupling_offset(); otherwise the mean
+// entries from own()). Where the innovation term has a genuine kink at e_k = 0 (GJR's
 // indicator, EGARCH's |z|, APARCH's power for small delta) the step lowers
 // `VolatilityStep::defined`.
 namespace scivolapi::detail {
@@ -69,5 +74,12 @@ struct VolatilityWork {
     double* history = nullptr;   // D_t for every row (n * width)
     double* weights = nullptr;   // c_t (n), overwritten by the adjoint weights
 };
+
+// One term [a = r] X_b + [b = r] X_a of a packed symmetric S (width
+// coordinates) at the pair (r, c): v = X_c, the diagonal twice.
+inline void add_pair(double* s, std::size_t width, std::size_t r, std::size_t c, double v) noexcept
+{
+    s[r <= c ? packed(width, r, c) : packed(width, c, r)] += r == c ? 2.0 * v : v;
+}
 
 }  // namespace scivolapi::detail

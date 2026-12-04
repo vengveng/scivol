@@ -388,9 +388,10 @@ def forecast(spec: Any, model: "api.Model", theta: NDArray[np.float64], y: NDArr
              simulations: int = 10_000, seed: Any = 0) -> ForecastResult:
     """Forecasts after the sample (y, x).
 
-    Exact for the mean, its variance given the residual variances, and the
-    residual variances up to the model's exact variance horizon; variances beyond
-    it and quantiles beyond one step average `simulations` paths drawn with `seed`.
+    Exact for the residual variances up to the model's exact variance horizon,
+    and for the mean and its variance up to its exact mean horizon (every
+    horizon, one with the variance in the mean); beyond them, and quantiles
+    beyond one step, `simulations` paths drawn with `seed` give the moments.
     """
     if horizon <= 0:
         raise ValueError("horizon must be positive")
@@ -400,7 +401,8 @@ def forecast(spec: Any, model: "api.Model", theta: NDArray[np.float64], y: NDArr
     def draws() -> NDArray[np.float64]:
         return innovations(density, int(simulations), horizon, seed)
 
-    simulated = horizon > model.capabilities.exact_variance_horizon
+    capabilities = model.capabilities
+    simulated = horizon > min(capabilities.exact_variance_horizon, capabilities.exact_mean_horizon)
     out = api.forecast(model, theta, y, horizon, x, future, draws() if simulated else None)
     cache: dict[str, NDArray[np.float64]] = {}
 

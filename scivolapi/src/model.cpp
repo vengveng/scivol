@@ -119,6 +119,11 @@ Model::Model(const ModelSpec& spec) : spec_(spec)
                 "HAR windows must be strictly increasing, between 1 and 256");
     require(mean.ar == 0 || mean.har.empty(),
             "the mean has either AR lags or HAR windows; AR(p) is HAR(1, ..., p)");
+    require(!mean.arma_errors || (mean.har.empty() && mean.in_mean == InMean::none),
+            "a regression with ARMA errors has AR lags, not HAR windows, and no variance in the mean");
+    require(mean.in_mean == InMean::none || spec.variance_moves(),
+            "the variance in the mean needs a variance that moves with the data, by shocks (p >= 1) or variance "
+            "regressors: otherwise it repeats the intercept");
     for (const std::string& name : spec.regressors()) require(!name.empty(), "regressor names must not be empty");
     require(mean.width() <= Layout::max_mean, "the mean has more than 32 coefficients");
     require(spec.variance_exog.size() <= Layout::max_variance_exog, "the variance takes at most 16 regressors");
@@ -129,6 +134,7 @@ Model::Model(const ModelSpec& spec) : spec_(spec)
     for (std::size_t i = 0; i < mean.ar; ++i) names_[layout.ar + i] = indexed("ar", i + 1);
     for (std::size_t k = 0; k < mean.har.size(); ++k) names_[layout.har + k] = indexed("har", mean.har[k]);
     std::copy(mean.exog.begin(), mean.exog.end(), names_.begin() + static_cast<std::ptrdiff_t>(layout.exog));
+    if (mean.in_mean != InMean::none) names_[layout.archm] = "archm";
     for (std::size_t j = 0; j < mean.ma; ++j) names_[layout.ma + j] = indexed("ma", j + 1);
     family.names(spec, names_.data() + layout.volatility);
     std::copy(spec.variance_exog.begin(), spec.variance_exog.end(),
@@ -190,6 +196,20 @@ std::vector<double> variance_rows(const ModelSpec& spec, std::span<const double>
     return out;
 }
 
+// With ARMA errors, the mean regressors of the ar rows before the first scored
+// row `first` (columns `column` of x, or its first ones when empty).
+std::vector<double> presample_exog(const MeanSpec& mean, std::span<const double> x, std::size_t columns,
+                                   std::span<const std::size_t> column, std::size_t first)
+{
+    if (!mean.arma_errors) return {};
+    const std::size_t k = mean.exog.size();
+    std::vector<double> out(mean.ar * k);
+    for (std::size_t i = 0; i < mean.ar; ++i)
+        for (std::size_t j = 0; j < k; ++j)
+            out[i * k + j] = x[(first - mean.ar + i) * columns + (column.empty() ? j : column[j])];
+    return out;
+}
+
 }  // namespace
 
 // Regressor rows for the scored rows t = c, ..., n - 1 (c conditioning rows).
@@ -216,6 +236,7 @@ Sample Model::prepare(std::span<const double> y, std::span<const double> x) cons
     std::vector<std::size_t> column(spec_.variance_exog.size());
     for (std::size_t j = 0; j < column.size(); ++j) column[j] = mean.exog.size() + j;
     sample.variance_design = variance_rows(spec_, x, columns, column, c, y.size());
+    sample.presample_exog = presample_exog(mean, x, columns, {}, c);
     return sample;
 }
 
@@ -279,6 +300,7 @@ Sample Model::prepare(const ComparisonPlan& plan) const
         detail::regressor_row(endogenous, y.data(), nullptr, 0, t, row);
         for (std::size_t j = 0; j < m; ++j) row[k - m + j] = plan.x()[t * plan.columns() + column[j]];
     }
+    sample.presample_exog = presample_exog(mean, plan.x(), plan.columns(), column, c);
     return sample;
 }
 
@@ -537,7 +559,8 @@ std::vector<std::vector<double>> Model::starts(const Sample& sample) const
 
 // Exact data scaling y -> factor y (x unchanged): the mean's constant and
 // exogenous coefficients scale by factor (AR, HAR and MA coefficients are scale
-// free); the volatility block as its family declares. Shapes are scale free.
+// free), the in-mean coefficient by 1 on sigma and 1/factor on h; the volatility
+// block as its family declares. Shapes are scale free.
 void Model::rescale(std::span<const double> theta, double factor, std::span<double> scaled) const
 {
     check_size(theta, dimension());
@@ -547,6 +570,7 @@ void Model::rescale(std::span<const double> theta, double factor, std::span<doub
     const Layout layout(spec_);
     if (spec_.mean.constant) scaled[0] = theta[0] * factor;
     for (std::size_t i = 0; i < spec_.mean.exog.size(); ++i) scaled[layout.exog + i] = theta[layout.exog + i] * factor;
+    if (spec_.mean.in_mean == InMean::variance) scaled[layout.archm] = theta[layout.archm] / factor;
     layout.family->rescale(layout, theta.data(), factor, scaled.data());
 }
 
@@ -560,8 +584,12 @@ ModelCapabilities Model::capabilities() const noexcept
     c.density_free_recursion = family.density_free_recursion();
     c.likelihood_can_have_gradient_kinks = spec_.mean.width() != 0
         && (family.residual_kinks() || detail::density_family(spec_.density).residual_kinks());
-    c.residual_kink_decomposition = c.likelihood_can_have_gradient_kinks;
+    // The residual faces are decomposed in the mean's own entries; with the
+    // variance in the mean a residual also moves with the variance's.
+    c.residual_kink_decomposition = c.likelihood_can_have_gradient_kinks && spec_.mean.in_mean == InMean::none
+        && !spec_.mean.arma_errors;
     c.exact_variance_horizon = family.exact_variance_horizon();
+    if (spec_.mean.in_mean != InMean::none) c.exact_mean_horizon = 1;
     return c;
 }
 
@@ -624,7 +652,7 @@ double Model::unconditional_mean(std::span<const double> theta) const
     const MeanSpec& mean = spec_.mean;
     const double nan = std::numeric_limits<double>::quiet_NaN();
     if (!evaluable(theta)) return nan;
-    if (!mean.exog.empty()) return nan;
+    if (!mean.exog.empty() || mean.in_mean == InMean::volatility) return nan;  // E x, E sigma unknown
     const Layout layout(spec_);
     const std::size_t order = std::max(mean.ar, mean.har.empty() ? 0 : mean.har.back());
     std::vector<double> coefficients(order, 0.0);
@@ -635,7 +663,10 @@ double Model::unconditional_mean(std::span<const double> theta) const
     if (!stationary(coefficients.data(), order)) return nan;
     detail::CompensatedSum sum;
     for (double coefficient : coefficients) sum.add(coefficient);
-    const double value = (mean.constant ? theta[0] : 0.0) / (1.0 - sum.total());
+    double intercept = mean.constant ? theta[0] : 0.0;
+    if (mean.in_mean == InMean::variance) intercept += theta[layout.archm] * unconditional_variance(theta);
+    if (mean.arma_errors) return intercept;  // c is y's mean; the errors have mean zero
+    const double value = intercept / (1.0 - sum.total());
     return std::isfinite(value) ? value : nan;
 }
 

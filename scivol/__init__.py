@@ -11,6 +11,7 @@ except ModuleNotFoundError:
 
 from .components import (
     ARMA,
+    RegARMA,
     APARCH,
     Component,
     EGARCH,
@@ -45,6 +46,7 @@ from . import stats
 
 __all__: list[str] = [
     "ARMA",
+    "RegARMA",
     "APARCH",
     "BatchFitFailure",
     "BatchFitResult",

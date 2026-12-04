@@ -79,9 +79,10 @@ class Component(FitsMixin, ABC):
 
 
 def native_check(component: Component) -> None:
-    """Raise ValueError when the native model rejects the component's declaration."""
+    """Raise ValueError when the native model rejects the component's declaration,
+    made in a GARCH(1,1) model whose other parts it replaces."""
     native = api.ModelSpec()
-    native.volatility, native.p, native.q = api.VolatilityKind.constant, 0, 0
+    native.volatility, native.p, native.q = api.VolatilityKind.garch, 1, 1
     component.declare(native, ())
     try:
         api.Model(native)
