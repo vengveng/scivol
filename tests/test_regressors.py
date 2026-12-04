@@ -41,12 +41,16 @@ def test_a_bare_x_goes_to_the_mean_and_a_mapping_names_the_layer(sample):
     spec = ARMA(1) + GARCH(1, 1)
     bare, mapped = spec.fit(y, x=x), spec.fit(y, x={"mean": x})
     np.testing.assert_array_equal(bare.params.to_numpy(), mapped.params.to_numpy())
-    with pytest.raises(ValueError, match=r"GARCH\(1,1\) takes no regressors"):
+    with pytest.raises(ValueError, match="'noise' has negative values"):
         spec.fit(y, x={"volatility": x})
     with pytest.raises(ValueError, match="unknown layers"):
         spec.fit(y, x={"means": x})
+    with pytest.raises(ValueError, match="has constant variance"):
+        (ARMA(1) + Normal()).fit(y, x={"volatility": x ** 2})
+    with pytest.raises(ValueError, match="appear in both the mean and the variance"):
+        spec.fit(y, x={"mean": x, "volatility": x ** 2})
     with pytest.raises(ValueError, match="no component that takes regressors"):
-        GARCH(1, 1).fit(y, x=x)
+        Normal().fit(y, x=x)
 
 
 def test_regressor_names_must_not_shadow_parameters(sample):

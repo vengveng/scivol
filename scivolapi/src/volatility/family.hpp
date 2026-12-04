@@ -39,16 +39,26 @@ struct ConstraintRow {
 // The filtered recursion a variance forecast starts from: rows [0, observed)
 // of the residuals, variances and the recursion's state paths, and the
 // filter's variance for the first forecast row.
+// With variance regressors, `regressors` holds delta' z of each forecast row
+// (empty without them), which adds to the intercept of that row's state.
 struct FilteredPaths {
     std::span<const double> e, h, state;
     std::size_t observed = 0;
     double next_variance = 0.0;
+    std::span<const double> regressors;
+    [[nodiscard]] double regressor_term(std::size_t f) const noexcept { return regressors.empty() ? 0.0 : regressors[f]; }
 };
 
 // Everything about one variance recursion that generic code may ask, apart
 // from the recursion class itself (instantiated through families.hpp). One
 // instance per family, found with volatility_family(kind). Entries are
 // relative to the volatility block, which starts at Layout::volatility.
+//
+// Variance regressors: the block ends with their coefficients (size() counts
+// them, names() leaves them to the Model, which names them after the
+// regressors). Each family's state equation has its intercept at block[0] and
+// adds delta' z_t to it, so the generic code can treat omega + delta' z as the
+// intercept of a row (simulation starts, forecasts).
 // Pure virtual members are the questions every family must answer; the
 // defaults describe a recursion with no simplex weights, no extra
 // constraints, smooth residual terms and closed-form forecasts at every
@@ -63,9 +73,14 @@ public:
     // the family does not admit.
     virtual void validate(const ModelSpec& spec) const = 0;
     [[nodiscard]] virtual std::size_t size(const ModelSpec& spec) const noexcept = 0;
-    // Names of the block's entries, names[0 .. size).
+    // Names of the block's entries before the regressor coefficients.
     virtual void names(const ModelSpec& spec, std::string* names) const = 0;
-    // Declares the chart of every block entry through Layout::scalar_at,
+    // Whether the state stays positive only for nonnegative regressors with
+    // nonnegative coefficients (GARCH, GJR, APARCH: the data must be >= 0 and
+    // delta >= 0 is the declared domain), rather than for any (EGARCH's log).
+    [[nodiscard]] virtual bool regressors_nonnegative() const noexcept = 0;
+    // Declares the chart of every block entry but the regressor coefficients
+    // (the Layout's, from regressors_nonnegative()) through Layout::scalar_at,
     // simplex_at and stable_at.
     virtual void chart(const ModelSpec& spec, Layout& layout) const = 0;
 
@@ -106,7 +121,8 @@ public:
     // (EGARCH's stable beta admits one: an alternating log variance).
     virtual bool lagged_variance_start(const Layout& layout, double seed, double persistence, double shock,
                                        double* theta) const = 0;
-    // Exact data scaling y -> factor y of the block (scaled holds theta).
+    // Exact data scaling y -> factor y of the block (scaled holds theta),
+    // regressor coefficients included.
     virtual void rescale(const Layout& layout, const double* theta, double factor, double* scaled) const = 0;
     // Keeps the unconditional level of the variance state when a restriction
     // changes the persistence from `from` to `to` (scales the intercept).

@@ -20,6 +20,7 @@ namespace scivolapi::detail {
 // Every chart keeps theta inside a closed interval [lower_bound, upper_bound]
 // of representable values strictly inside the open domain:
 //   lower:      (a, inf)   theta = a' + exp(z),       a' the least normal double > a
+//               [a, inf)   theta = a + exp(z): a closed bound the chart does not reach
 //   symmetric:  (-c, c)    theta = c' tanh(z),        c' the greatest double < c
 //   interval:   (a, b)   theta = a' + (b'-a') logistic(z)
 //   free:       (-inf, inf) theta = z
@@ -41,6 +42,7 @@ struct ScalarChart {
             const double a = std::nextafter(lower, upper), b = std::nextafter(upper, lower);
             return {Kind::interval, lower, a, b, closed};
         }
+        if (std::isfinite(lower) && closed) return {Kind::lower, lower, 0.0, 0.0, true};  // the bound itself
         if (std::isfinite(lower))
             return {Kind::lower, lower == 0.0 ? std::numeric_limits<double>::min()
                                               : std::nextafter(lower, std::numeric_limits<double>::infinity())};

@@ -13,17 +13,17 @@
 namespace scivolapi::detail {
 
 // APARCH(p, q) in s = sigma^delta, theta = [omega, alpha_1..p, gamma_1..p,
-// beta_1..q, delta]:
+// beta_1..q, delta, zeta_1..k] with k variance regressors z_t >= 0:
 //
 //   s_0 = seed^(delta/2),
-//   s_t = omega + sum_{i<=min(p,t)} alpha_i P_{t-i,i} + sum_{j<=min(q,t)} beta_j s_{t-j},
+//   s_t = omega + zeta' z_t + sum_{i<=min(p,t)} alpha_i P_{t-i,i} + sum_{j<=min(q,t)} beta_j s_{t-j},
 //   P_{k,i} = b^delta,  b = |e_k| - gamma_i e_k >= 0,
 //
 // and lambda = log h = (2/delta) log s. With r = e / b and l = log b:
 //   P_gamma = -delta r P,  P_delta = P l,
 //   P_gamma,gamma = delta (delta - 1) r^2 P,  P_gamma,delta = -r P (1 + delta l),  P_delta,delta = P l^2,
 // all zero at e = 0. Sensitivities of s (D_0[delta] = s_0 log(seed) / 2):
-//   D_t = u_t + sum_j beta_j D_{t-j},  u[omega] = 1, u[alpha_i] = P, u[gamma_i] = alpha_i P_gamma,
+//   D_t = u_t + sum_j beta_j D_{t-j},  u[omega] = 1, u[zeta] = z_t, u[alpha_i] = P, u[gamma_i] = alpha_i P_gamma,
 //   u[beta_j] = s_{t-j}, u[delta] = sum_i alpha_i P_delta;
 //   S_t = du/dtheta + sum_j (beta_j S_{t-j} + [beta_j] D_{t-j} cross terms),
 // and for lambda = 2 log s / delta:
@@ -44,11 +44,11 @@ template<bool Coupled = false, std::size_t P = std::dynamic_extent, std::size_t 
 class AparchVolatility {
 public:
     explicit AparchVolatility(const ModelSpec& spec, std::size_t mean = 0) noexcept
-        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0)
+        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size())
     {
     }
 
-    [[nodiscard]] std::size_t own() const noexcept { return delta_index() + 1u; }
+    [[nodiscard]] std::size_t own() const noexcept { return exog_begin() + exog(); }
     [[nodiscard]] std::size_t width() const noexcept { return own() + mean(); }
     [[nodiscard]] std::size_t ring_slots() const noexcept { return std::max<std::size_t>(q(), 1u); }
 
@@ -61,6 +61,8 @@ public:
             if (!(theta[i] >= 0.0) || !(std::abs(theta[p() + i]) < 1.0)) return false;
         for (std::size_t j = 0; j < q(); ++j)
             if (!(theta[beta_begin() + j] >= 0.0)) return false;
+        for (std::size_t k = 0; k < exog(); ++k)
+            if (!(theta[exog_begin() + k] >= 0.0)) return false;
         return true;
     }
 
@@ -80,6 +82,8 @@ public:
             value = std::exp(0.5 * delta * log_seed);
         } else {
             value = theta[0];
+            const double* z = sample.variance_design.data() + t * exog();
+            for (std::size_t k = 0; k < exog(); ++k) value += theta[exog_begin() + k] * z[k];
             if (order < 1) {
                 for (std::size_t i = 1; i <= lags; ++i) value += theta[i] * power(w.e[t - i], theta[p() + i], delta);
             } else {
@@ -108,6 +112,8 @@ public:
             d[delta_index()] = 0.5 * value * log_seed;
         } else {
             d[0] = 1.0;
+            const double* z = sample.variance_design.data() + t * exog();
+            for (std::size_t k = 0; k < exog(); ++k) d[exog_begin() + k] = z[k];
             for (std::size_t i = 1; i <= lags; ++i) {
                 const Shock& sh = shocks[i - 1];
                 d[i] += sh.p;
@@ -249,8 +255,11 @@ private:
     [[nodiscard]] std::size_t mean() const noexcept { return !Coupled ? 0u : M == std::dynamic_extent ? m_ : M; }
     [[nodiscard]] std::size_t beta_begin() const noexcept { return 1u + 2u * p(); }
     [[nodiscard]] std::size_t delta_index() const noexcept { return beta_begin() + q(); }
+    [[nodiscard]] std::size_t exog_begin() const noexcept { return delta_index() + 1u; }
+    // Compiled orders are instantiated only without variance regressors (kernel_with).
+    [[nodiscard]] std::size_t exog() const noexcept { return P == std::dynamic_extent ? k_ : 0u; }
 
-    std::size_t p_, q_, m_;
+    std::size_t p_, q_, m_, k_;
 };
 
 }  // namespace scivolapi::detail

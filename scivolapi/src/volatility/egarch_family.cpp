@@ -1,5 +1,5 @@
-// EGARCH(p, q): block [omega, alpha_1..p, gamma_1..p, beta_1..q] in the log
-// variance (see EgarchVolatility). omega, alpha and gamma are free; beta is a
+// EGARCH(p, q): block [omega, alpha_1..p, gamma_1..p, beta_1..q, delta_1..k] in
+// the log variance (see EgarchVolatility), k variance regressors free. omega, alpha and gamma are free; beta is a
 // stable lag polynomial (reflection-coefficient chart) under the covariance
 // declaration and free without one. The recursion centres |z| with the
 // density's E|z|, so it uses the density's shapes.
@@ -96,7 +96,11 @@ public:
             throw std::invalid_argument("EGARCH declares a covariance (stable beta) or no stationarity condition");
     }
 
-    std::size_t size(const ModelSpec& spec) const noexcept override { return 1 + 2 * spec.p + spec.q; }
+    std::size_t size(const ModelSpec& spec) const noexcept override
+    {
+        return 1 + 2 * spec.p + spec.q + spec.variance_exog.size();
+    }
+    bool regressors_nonnegative() const noexcept override { return false; }
 
     void names(const ModelSpec& spec, std::string* names) const override
     {
@@ -152,7 +156,8 @@ public:
         return true;
     }
 
-    // log h shifts by 2 log(factor), so omega shifts by 2 log(factor) (1 - sum beta).
+    // log h shifts by 2 log(factor), so omega shifts by 2 log(factor) (1 - sum beta);
+    // the regressor coefficients are scale free.
     void rescale(const Layout& l, const double* theta, double factor, double* scaled) const override
     {
         double slack = 1.0;
@@ -318,7 +323,7 @@ public:
         d.resize(T + H);
         for (std::size_t f = 0; f < H; ++f) {
             const std::size_t s = T + f;
-            double v = theta[l.volatility];
+            double v = theta[l.volatility] + r.regressor_term(f);
             for (std::size_t i = 1; i <= std::min(p, s); ++i) {
                 const std::size_t k = s - i;
                 const double alpha_i = theta[alpha + i - 1], gamma_i = theta[gamma + i - 1];

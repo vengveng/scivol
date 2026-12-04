@@ -21,7 +21,10 @@ public:
             throw std::invalid_argument("constant variance has no orders: p and q must be 0");
         if (spec.stationarity != Stationarity::covariance)
             throw std::invalid_argument("constant variance has no stationarity condition to declare");
+        if (!spec.variance_exog.empty())
+            throw std::invalid_argument("constant variance takes no regressors; use a variance recursion such as GARCH");
     }
+    bool regressors_nonnegative() const noexcept override { return true; }
 
     std::size_t size(const ModelSpec&) const noexcept override { return 1; }
     void names(const ModelSpec&, std::string* names) const override { names[0] = "sigma2"; }

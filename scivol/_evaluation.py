@@ -241,17 +241,13 @@ def model_regressors(spec: Any, model: "api.Model", x: Any, rows: int, *,
                      purpose: str) -> Optional[NDArray[np.float64]]:
     """The rows of the regressors `model` names, taken from `x` by name (or an
     unnamed array of exactly the model's width, in order)."""
-    from ._regressors import mean_regressors
+    from ._regressors import layers, model_columns
 
-    names = tuple(model.spec.mean.exog)
-    supplied = mean_regressors(spec, x, rows)
-    if not names:
-        if supplied is not None and not hasattr(spec, "_native_definition"):
+    if not tuple(model.spec.regressors):
+        if layers(x) and not hasattr(spec, "_native_definition"):
             raise ValueError("x was passed, but the model has no regressors.")
         return None
-    if supplied is None:
-        raise ValueError(f"{purpose} need the regressors {', '.join(names)}: x with shape ({rows}, {len(names)}).")
-    return supplied.select(names)
+    return model_columns(model.spec, x, rows, purpose=purpose)
 
 
 # --------------------------------------------------------------------------- #
@@ -429,7 +425,7 @@ def simulate(spec: Any, n_obs: int, params: Any, *, burn: int = 500, seed: Any =
     """A series of n_obs rows after `burn` discarded rows, started at the stationary
     values. Regressors cover all n_obs + burn rows."""
     from ._fit import native_spec
-    from ._regressors import mean_regressors
+    from ._regressors import route
 
     if n_obs <= 0:
         raise ValueError("n_obs must be positive")
@@ -437,8 +433,9 @@ def simulate(spec: Any, n_obs: int, params: Any, *, burn: int = 500, seed: Any =
     total = n_obs + burn
     definition = getattr(spec, "_native_definition", None)
     if definition is None:
-        supplied = mean_regressors(spec, x, total)
-        model = api.Model(native_spec(spec, () if supplied is None else supplied.names))
+        routed = route(spec, x, total)
+        model = api.Model(native_spec(spec, routed.names()))
+        x = routed.combined()
     else:
         model = api.Model(definition)
     rows = model_regressors(spec, model, x, total, purpose="Simulations")
@@ -470,7 +467,7 @@ def oos_losses(result: "EstimationResult", full_data: Any, *, full_x: Any, start
     from ._regressors import rows
 
     x = model_regressors(result.spec, model, rows(full_x, skip, stop), len(y), purpose="Losses")
-    names = list(model.spec.mean.exog) if x is not None else None
+    names = list(model.spec.regressors) if x is not None else None
     conditioning = model.spec.mean.conditioning
     seed = float(np.mean(np.square(result._native_y)))
     jet = api.Jet(model, api.ComparisonPlan(y, conditioning, x, names, variance_seed=seed))

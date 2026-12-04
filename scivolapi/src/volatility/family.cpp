@@ -40,7 +40,10 @@ double VolatilityFamily::persistence(const Layout& layout, const double* theta) 
 
 void VolatilityFamily::preserve_level(const Layout& layout, double* theta, double from, double to) const
 {
-    theta[layout.volatility] *= (1.0 - to) / (1.0 - from);
+    // The state's level is (omega + delta' E z) / (1 - persistence).
+    const double factor = (1.0 - to) / (1.0 - from);
+    theta[layout.volatility] *= factor;
+    for (std::size_t k = 0; k < layout.vexog_count; ++k) theta[layout.vexog + k] *= factor;
 }
 
 const VolatilityFamily& volatility_family(VolatilityKind kind) noexcept

@@ -1,5 +1,5 @@
-// APARCH(p, q): block [omega, alpha_1..p, gamma_1..p, beta_1..q, delta] in
-// s = sigma^delta (see AparchVolatility). The persistence coefficients are
+// APARCH(p, q): block [omega, alpha_1..p, gamma_1..p, beta_1..q, delta,
+// delta_1..k] in s = sigma^delta, k variance regressors >= 0 (see AparchVolatility). The persistence coefficients are
 // charted on one simplex v = (M_i alpha_i, beta) with M_i = E[(|z| - gamma_i
 // z)^delta], so the persistence sum M_i alpha_i + sum beta = sum v; without a
 // stationarity condition the map is the identity on the orthant (the moments
@@ -24,7 +24,11 @@ class Aparch final : public VolatilityFamily {
 public:
     const char* component() const noexcept override { return "APARCH"; }
     void validate(const ModelSpec&) const override {}
-    std::size_t size(const ModelSpec& spec) const noexcept override { return 2 + 2 * spec.p + spec.q; }
+    std::size_t size(const ModelSpec& spec) const noexcept override
+    {
+        return 2 + 2 * spec.p + spec.q + spec.variance_exog.size();
+    }
+    bool regressors_nonnegative() const noexcept override { return true; }
 
     void names(const ModelSpec& spec, std::string* names) const override
     {
@@ -137,7 +141,9 @@ public:
     // sigma^delta scales by factor^delta.
     void rescale(const Layout& l, const double* theta, double factor, double* scaled) const override
     {
-        scaled[l.volatility] = theta[l.volatility] * std::pow(factor, theta[delta(l)]);
+        const double power = std::pow(factor, theta[delta(l)]);
+        scaled[l.volatility] = theta[l.volatility] * power;
+        for (std::size_t k = 0; k < l.vexog_count; ++k) scaled[l.vexog + k] = theta[l.vexog + k] * power;
     }
 
     // sigma^delta is linear in expectation, sigma^2 is not: one exact step.

@@ -15,7 +15,7 @@ from . import _scivolapi as api
 from ._summary import Summary
 from ._fit import (_COORDINATES, PreparedSample, native_spec, present_fit,
                    spec_from_native)
-from ._regressors import Regressors, block, layers
+from ._regressors import LAYERS, PREFIX, Regressors, Routed, block, layers
 from ._validation import validate_data, validate_hold_back
 from .components import ARMA, APARCH, EGARCH, GJRGARCH, Normal, SkewT
 from .result import EstimationResult
@@ -172,14 +172,17 @@ class SelectionResult:
 
 
 class Search:
-    """Declare maximal component generators and their native downward closure."""
+    """Declare maximal component generators and their native downward closure.
+
+    `constant_variance` adds the constant-variance candidates; by default (None)
+    it does unless the variance takes regressors, which constant variance cannot."""
     def __init__(self, *, mean=None, volatility=None, density=None,
-                 constant_variance=True, closure=True):
+                 constant_variance=None, closure=True):
         self.mean = tuple([None] if mean is None else mean)
         self.volatility = tuple([] if volatility is None else volatility)
         self.density = tuple([Normal()] if density is None else density)
-        if type(closure) is not bool or type(constant_variance) is not bool:
-            raise TypeError("closure and constant_variance must be bool")
+        if type(closure) is not bool or (constant_variance is not None and type(constant_variance) is not bool):
+            raise TypeError("closure must be bool and constant_variance a bool or None")
         self.constant_variance, self.closure = constant_variance, closure
         for parts, role in ((self.mean, Role.MEAN), (self.volatility, Role.VOLATILITY),
                             (self.density, Role.DENSITY)):
@@ -188,7 +191,7 @@ class Search:
                     continue
                 if getattr(part, "role", None) != role:
                     raise TypeError(f"search components must have role {role.name}")
-        if not self.mean or not self.density or (not self.volatility and not constant_variance):
+        if not self.mean or not self.density or (not self.volatility and constant_variance is False):
             raise ValueError("search must declare at least one candidate")
 
     def fit(self, y, x=None, *, procedure=None, method="mle", n_jobs=None,
@@ -209,30 +212,42 @@ class Search:
         _validate_budget(workers, "n_jobs")
         y = np.ascontiguousarray(validate_data(y))
         entries = layers(x)
-        if "volatility" in entries:
-            raise ValueError("the volatility candidates take no regressors.")
-        x = block(entries.get("mean", entries.get(None)), len(y))
-        if x is not None and all(mean is None for mean in self.mean):
+        has_mean = any(mean is not None for mean in self.mean)
+        if None in entries:  # a bare block goes to the mean, or to the variance without mean candidates
+            entries = {"mean" if has_mean or not self.volatility else "volatility": entries[None]}
+        if "mean" in entries and not has_mean:
             raise ValueError("x was passed, but the search has no mean candidates to take the regressors.")
+        if "volatility" in entries and (self.constant_variance or not self.volatility):
+            raise ValueError("constant variance takes no regressors; search without constant_variance to use "
+                             "variance regressors.")
+        x = Routed(*(block(entries.get(layer), len(y), PREFIX[layer]) for layer in LAYERS))
+        if x.mean is not None and x.volatility is not None:
+            shared = [name for name in x.mean.names if name in x.volatility.names]
+            if shared:
+                raise ValueError(f"the regressor names {', '.join(shared)} appear in both the mean and the "
+                                 "variance; rename one layer's columns.")
+        layers_ = x.names()
+        x = x.combined()
         options = dict(method=method, coordinates=coordinates, maxiter=maxiter, accuracy=accuracy)
         if isinstance(procedure, ConfidenceSet):
-            return self._predict(y, x, procedure, workers, hold_back, options)
-        engine = _Reduction(self, y, x, reduction, workers, hold_back, options)
+            return self._predict(y, x, procedure, workers, hold_back, options, layers_)
+        engine = _Reduction(self, y, x, reduction, workers, hold_back, options, layers_)
         result = engine.run()
         engine.deploy(result)
         return result
 
     def _definitions(self, regressors):
-        volatilities = self.volatility + ((None,) if self.constant_variance else ())
+        constant = self.constant_variance if self.constant_variance is not None else not regressors.get("volatility")
+        volatilities = self.volatility + ((None,) if constant else ())
         return [native_spec(CompositeSpec(*[part for part in (mean, vol, density) if part is not None]), regressors)
                 for mean, vol, density in product(self.mean, volatilities, self.density)]
 
-    def _predict(self, y, x, procedure, workers, hold_back, options):
+    def _predict(self, y, x, procedure, workers, hold_back, options, layers_):
         first = int(len(y)*(1-procedure.holdout))
         if len(y)-first < 500:
             raise ValueError("ConfidenceSet requires at least 500 holdout observations")
         engine = _Reduction(self, y[:first], None if x is None else x.rows(0, first),
-                            procedure.reduction, workers, hold_back, options)
+                            procedure.reduction, workers, hold_back, options, layers_)
         result = engine.run()
         frozen = result.terminals
         if not frozen:
@@ -342,8 +357,8 @@ def _options(values, start=None):
 
 class _Reduction:
     def __init__(self, search, y: NDArray[np.float64], x: "Regressors | None",
-                 procedure, workers: int, hold_back: int, options: dict):
-        self.search, self.y, self.x = search, y, x
+                 procedure, workers: int, hold_back: int, options: dict, layers_: dict):
+        self.search, self.y, self.x, self.layers = search, y, x, layers_
         self.procedure, self.workers, self.options = procedure, workers, options
         self.nodes, self.edges = {}, {}
         self.hold_back = validate_hold_back(hold_back)
@@ -360,7 +375,7 @@ class _Reduction:
 
     def _declare(self, search):
         declared = []
-        for definition in search._definitions(() if self.x is None else self.x.names):
+        for definition in search._definitions(self.layers):
             model = api.Model(definition)
             declared.append(model.key)
             self._compile(model)
@@ -712,7 +727,7 @@ class _Reduction:
         # Identical full-sample plan fits use the ordinary result presenter.
         # Otherwise deployment is an explicit normal full-sample refit.
         if node.model.spec.mean.conditioning == self.first:
-            x = None if self.x is None else self.x.select(node.model.spec.mean.exog)
+            x = None if self.x is None else self.x.select(node.model.spec.regressors)
             sample = PreparedSample(node.model.spec, self.y, x, 0, self.first, len(self.y), 1.0)
             result.selected = present_fit(node.specification, sample, node.fit,
                 maxiter=self.options["maxiter"], warm_started=node.warm_started, elapsed=node.elapsed)

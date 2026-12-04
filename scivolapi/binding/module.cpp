@@ -172,19 +172,19 @@ std::span<const double> view(const Matrix& m) { return {m.data(), m.shape(0) * m
 
 // Pickle state of a specification (Models are rebuilt from it).
 using SpecState = std::tuple<bool, std::size_t, std::vector<std::size_t>, std::vector<std::string>, std::size_t, int,
-                             std::size_t, std::size_t, int, int>;
+                             std::size_t, std::size_t, int, int, std::vector<std::string>>;
 
 SpecState spec_state(const ModelSpec& s)
 {
     return {s.mean.constant, s.mean.ar, s.mean.har, s.mean.exog, s.mean.ma, static_cast<int>(s.volatility), s.p, s.q,
-            static_cast<int>(s.density), static_cast<int>(s.stationarity)};
+            static_cast<int>(s.density), static_cast<int>(s.stationarity), s.variance_exog};
 }
 
 ModelSpec spec_from(const SpecState& t)
 {
     ModelSpec s;
     std::tie(s.mean.constant, s.mean.ar, s.mean.har, s.mean.exog, s.mean.ma, std::ignore, s.p, s.q, std::ignore,
-             std::ignore) = t;
+             std::ignore, s.variance_exog) = t;
     s.volatility = static_cast<VolatilityKind>(std::get<5>(t));
     s.density = static_cast<DensityKind>(std::get<8>(t));
     s.stationarity = static_cast<Stationarity>(std::get<9>(t));
@@ -372,6 +372,9 @@ NB_MODULE(_scivolapi, m)
         .def_rw("q", &ModelSpec::q)
         .def_rw("stationarity", &ModelSpec::stationarity)
         .def_rw("density", &ModelSpec::density)
+        .def_rw("variance_exog", &ModelSpec::variance_exog)
+        .def_prop_ro("regressors", &ModelSpec::regressors,
+                     "Every regressor the model takes, in the column order of its x: the mean's, then the variance's.")
         .def("__eq__", [](const ModelSpec& a, const ModelSpec& b) { return a == b; });
 
     auto model_binding = nb::class_<Model>(m, "Model")
@@ -835,7 +838,8 @@ NB_MODULE(_scivolapi, m)
             const auto& s = m.spec();
             return nb::make_tuple(s.mean.constant, s.mean.ar, nb::tuple(nb::cast(s.mean.har)),
                                   nb::tuple(nb::cast(s.mean.exog)), s.mean.ma, static_cast<int>(s.volatility), s.p, s.q,
-                                  static_cast<int>(s.density), static_cast<int>(s.stationarity));
+                                  static_cast<int>(s.density), static_cast<int>(s.stationarity),
+                                  nb::tuple(nb::cast(s.variance_exog)));
         })
         .def_prop_ro("constant_variance", &Model::constant_variance)
         .def_prop_ro("components", [](const Model& m) {

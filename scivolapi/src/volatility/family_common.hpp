@@ -45,7 +45,8 @@ inline double stationary_level(const Layout& l, const double* theta)
 }
 
 // E[h_s] of a recursion linear in e^2 and h: past rows use the filtered
-// residuals; future rows E[e^2] = E[h] and E[e^2 1(e < 0)] = kappa E[h].
+// residuals; future rows E[e^2] = E[h] and E[e^2 1(e < 0)] = kappa E[h]; each
+// row's intercept includes its regressor term.
 inline void linear_forecast(const double* omega, const double* alpha, const double* gamma, const double* beta,
                             std::size_t p, std::size_t q, double kappa, const FilteredPaths& r, std::span<double> out)
 {
@@ -54,7 +55,7 @@ inline void linear_forecast(const double* omega, const double* alpha, const doub
     h.resize(T + out.size());
     for (std::size_t f = 0; f < out.size(); ++f) {
         const std::size_t s = T + f;
-        double v = omega[0];
+        double v = omega[0] + r.regressor_term(f);
         for (std::size_t i = 1; i <= std::min(p, s); ++i) {
             const std::size_t k = s - i;
             const double a = alpha[i - 1], g = gamma ? gamma[i - 1] : 0.0;

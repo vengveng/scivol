@@ -14,10 +14,10 @@
 namespace scivolapi::detail {
 
 // EGARCH(p, q) in the log variance x = log h, theta = [omega, alpha_1..p,
-// gamma_1..p, beta_1..q, shapes]:
+// gamma_1..p, beta_1..q, delta_1..k, shapes] with k variance regressors r_t:
 //
 //   x_0 = log seed (constant),
-//   x_t = omega + sum_{i<=min(p,t)} [alpha_i (|z_{t-i}| - m) + gamma_i z_{t-i}]
+//   x_t = omega + delta' r_t + sum_{i<=min(p,t)} [alpha_i (|z_{t-i}| - m) + gamma_i z_{t-i}]
 //               + sum_{j<=q} beta_j x_{t-j},     z_k = e_k u_k,  u_k = exp(-x_k / 2),
 //
 // with the missing log-variance lags x_{-1}, x_{-2}, ... = log seed, like x_0,
@@ -30,7 +30,7 @@ namespace scivolapi::detail {
 // c_{i,k} = -(alpha_i |z_k| + gamma_i z_k) / 2:
 //
 //   D_t = u_t + sum_i c_{i,t-i} D_{t-i} + sum_j beta_j D_{t-j},
-//   u_t[omega] = 1, u_t[alpha_i] = |z_{t-i}| - m, u_t[gamma_i] = z_{t-i},
+//   u_t[omega] = 1, u_t[delta] = r_t, u_t[alpha_i] = |z_{t-i}| - m, u_t[gamma_i] = z_{t-i},
 //   u_t[beta_j] = x_{t-j}, u_t[s] = -sum_i alpha_i m_s,
 //
 //   S_t[a,b] = sum_i { c_i S_{t-i}[a,b] + (alpha_i |z| + gamma_i z) D_{t-i}[a] D_{t-i}[b] / 4
@@ -67,7 +67,7 @@ public:
     static constexpr std::size_t adjoint_width = 0;
 
     explicit EgarchVolatility(const ModelSpec& spec, std::size_t mean = 0) noexcept
-        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0)
+        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size())
     {
     }
 
@@ -95,8 +95,10 @@ public:
         double* x = w.state;  // the log-variance path
         const double log_seed = t == 0 ? std::log(sample.variance_seed) : x[0];  // x_0 = log seed
         double value = log_seed;
+        const double* r = exog() ? sample.variance_design.data() + t * exog() : nullptr;
         if (t > 0) {
             value = theta[0];
+            for (std::size_t k = 0; k < exog(); ++k) value += theta[exog_begin() + k] * r[k];
             for (std::size_t i = 1, n = std::min(p(), t); i <= n; ++i) {
                 const double z = shock(w, t - i);
                 value += theta[i] * (std::abs(z) - moment_.v) + theta[p() + i] * z;
@@ -118,6 +120,7 @@ public:
         std::fill_n(d, width, 0.0);
         if (t > 0) {
             d[0] = 1.0;
+            for (std::size_t k = 0; k < exog(); ++k) d[exog_begin() + k] = r[k];
             for (std::size_t i = 1, n = std::min(p(), t); i <= n; ++i) {
                 const double z = shock(w, t - i), az = std::abs(z);
                 d[i] += az - moment_.v;  // += : earlier lags have already fed back into these entries
@@ -292,9 +295,12 @@ private:
     [[nodiscard]] std::size_t q() const noexcept { return Q == std::dynamic_extent ? q_ : Q; }
     [[nodiscard]] std::size_t mean() const noexcept { return !Coupled ? 0u : M == std::dynamic_extent ? m_ : M; }
     [[nodiscard]] std::size_t beta_begin() const noexcept { return 1u + 2u * p(); }
-    [[nodiscard]] std::size_t shape_begin() const noexcept { return beta_begin() + q(); }
+    [[nodiscard]] std::size_t exog_begin() const noexcept { return beta_begin() + q(); }
+    // Compiled orders are instantiated only without variance regressors (kernel_with).
+    [[nodiscard]] std::size_t exog() const noexcept { return P == std::dynamic_extent ? k_ : 0u; }
+    [[nodiscard]] std::size_t shape_begin() const noexcept { return exog_begin() + exog(); }
 
-    std::size_t p_, q_, m_;
+    std::size_t p_, q_, m_, k_;
     Dual2<shapes> moment_{};
 };
 

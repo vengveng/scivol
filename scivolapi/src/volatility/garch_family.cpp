@@ -1,4 +1,5 @@
-// GARCH(p, q) and GJR-GARCH(p, q): block [omega, alpha_1..p, (gamma_1..p,) beta_1..q].
+// GARCH(p, q) and GJR-GARCH(p, q): block [omega, alpha_1..p, (gamma_1..p,) beta_1..q,
+// delta_1..k] with k variance regressors, h_t = omega + delta' z_t + ...
 //
 // The persistence coefficients are charted on one simplex v. GARCH: theta = v.
 // GJR: v = (c+, c-, beta) with c+_i = (1 - kappa) alpha_i, c-_i = kappa
@@ -27,7 +28,11 @@ class Garch final : public VolatilityFamily {
 public:
     const char* component() const noexcept override { return Leverage ? "GJRGARCH" : "GARCH"; }
     void validate(const ModelSpec&) const override {}
-    std::size_t size(const ModelSpec& spec) const noexcept override { return 1 + (Leverage ? 2 : 1) * spec.p + spec.q; }
+    std::size_t size(const ModelSpec& spec) const noexcept override
+    {
+        return 1 + (Leverage ? 2 : 1) * spec.p + spec.q + spec.variance_exog.size();
+    }
+    bool regressors_nonnegative() const noexcept override { return true; }
 
     void names(const ModelSpec& spec, std::string* names) const override
     {
@@ -157,6 +162,7 @@ public:
     void rescale(const Layout& l, const double* theta, double factor, double* scaled) const override
     {
         scaled[l.volatility] = theta[l.volatility] * factor * factor;
+        for (std::size_t k = 0; k < l.vexog_count; ++k) scaled[l.vexog + k] = theta[l.vexog + k] * factor * factor;
     }
 
     double unconditional_variance(const Model& model, const Layout& l, std::span<const double> theta) const override

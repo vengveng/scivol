@@ -396,14 +396,15 @@ def likelihood_ratio(restricted: "EstimationResult", unrestricted: "EstimationRe
     # from their estimates; on the same rows this reproduces the ordinary fits.
     from ._fit import fit_spec_on_plan
 
-    plan = api.ComparisonPlan(y, parent.spec.mean.conditioning, x, list(parent.spec.mean.exog) if x is not None else None)
+    plan = api.ComparisonPlan(y, parent.spec.mean.conditioning, x, list(parent.spec.regressors) if x is not None else None)
     fits = []
     for result, model in ((unrestricted, parent), (restricted, child)):
         options = api.FitOptions()
         options.start = [float(v) for v in result._theta]
         if result.fixed:
             options.fixed = [result.fixed.get(n, np.nan) for n in model.parameter_names]
-        fits.append(fit_spec_on_plan(result.spec, plan, options=options, regressors=model.spec.mean.exog))
+        fits.append(fit_spec_on_plan(result.spec, plan, options=options,
+                                     regressors={"mean": model.spec.mean.exog, "volatility": model.spec.variance_exog}))
     test = api.restriction_test(parent, child, restriction, fits[0], fits[1], plan, float(level))
     status = "ok" if test.status == api.LRStatus.ok else test.status.name
     law = test.law.name

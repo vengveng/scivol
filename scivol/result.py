@@ -438,7 +438,7 @@ class EstimationResult:
             from ._regressors import default_names
 
             x = getattr(self, "_fit_x", None)
-            native = native_spec(self.spec, () if x is None else default_names(x.shape[1]))
+            native = native_spec(self.spec, {} if x is None else {"mean": default_names(x.shape[1])})
             self.attach_sample(api.Model(native), np.ascontiguousarray(self.data, dtype=np.float64), x, 0)
         return self._native_model, self._native_y, self._native_x
 
@@ -651,9 +651,11 @@ class EstimationResult:
         # Model info
         model_str = str(self.spec) if self.spec else "Unknown Model"
         lines.append(f"Model:       {model_str}")
-        regressors = list(self._native()[0].spec.mean.exog)
-        if regressors:
-            lines.append(f"Regressors:  {', '.join(regressors)} (mean)")
+        native = self._native()[0].spec
+        layers = [f"{', '.join(names)} ({layer})" for layer, names in
+                  (("mean", list(native.mean.exog)), ("volatility", list(native.variance_exog))) if names]
+        if layers:
+            lines.append(f"Regressors:  {'; '.join(layers)}")
         density = self._native()[0].innovation_density(self._theta)
         shapes = {**density.named, **density.derived}
         if shapes:

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from collections.abc import Mapping
 from typing import Any, Optional, Sequence
 
 import numpy as np
@@ -37,17 +38,26 @@ class NativeOptimizationResult:
     njev: int
 
 
-def native_spec(spec: Any, regressors: Sequence[str] = ()) -> api.ModelSpec:
-    """The native specification of a composition whose mean takes the regressors
-    `regressors` (their names). Each component declares its own part; without a
-    volatility component the variance is constant. A model whose regressors are
-    already named (a search candidate) is its own definition."""
+LAYER = {Role.MEAN: "mean", Role.VOLATILITY: "volatility"}
+
+
+def native_spec(spec: Any, regressors: Any = None) -> api.ModelSpec:
+    """The native specification of a composition whose layers take the
+    regressors `regressors` (a mapping from layer, "mean" or "volatility", to
+    names; a bare sequence of names is the mean's). Each component declares its
+    own part; without a volatility component the variance is constant. A model
+    whose regressors are already named (a search candidate) is its own definition."""
     if hasattr(spec, "_native_definition"):
         return spec._native_definition
+    if regressors is None or isinstance(regressors, (int, np.integer)):
+        regressors = {}
+    elif not isinstance(regressors, Mapping):
+        regressors = {"mean": regressors}
     native = api.ModelSpec()
     native.volatility, native.p, native.q = api.VolatilityKind.constant, 0, 0
     for component in spec.components:
-        component.declare(native, regressors if component.role is Role.MEAN else ())
+        layer = LAYER.get(component.role)
+        component.declare(native, tuple(regressors.get(layer, ())) if layer else ())
     return native
 
 
@@ -67,19 +77,20 @@ class PreparedSample:
 
 def fit_spec_on_plan(spec: Any, plan: api.ComparisonPlan, *,
                      options: Optional[api.FitOptions] = None,
-                     regressors: Optional[Sequence[str]] = None) -> api.FitResult:
+                     regressors: Any = None) -> api.FitResult:
     """Fit a candidate on an immutable native comparison plan.
 
     Returns the native fit for restriction testing. ``regressors`` names the
-    plan columns this candidate takes, defaulting to all of them.
+    plan columns each layer of this candidate takes (see native_spec),
+    defaulting to all of them in the mean.
     """
-    native = native_spec(spec, plan.names if regressors is None else regressors)
+    native = native_spec(spec, {"mean": plan.names} if regressors is None else regressors)
     return api.fit(api.Model(native), plan, api.FitOptions() if options is None else options)
 
 
 def prepare_sample(spec: Any, data: Any, x: Any = None, hold_back: int = 0,
                    scale: Optional[float] = None) -> PreparedSample:
-    from ._regressors import mean_regressors
+    from ._regressors import model_columns, route
     from ._validation import validate_data, validate_hold_back, validate_scale
 
     y = validate_data(np.asarray(data, dtype=np.float64))
@@ -87,16 +98,15 @@ def prepare_sample(spec: Any, data: Any, x: Any = None, hold_back: int = 0,
     if held >= len(y):
         raise ValueError("hold_back leaves no observations to estimate on")
     scale_factor = validate_scale(scale)
-    regressors = mean_regressors(spec, x, len(y))
     definition = getattr(spec, "_native_definition", None)
     if definition is None:
-        names = () if regressors is None else regressors.names
+        routed = route(spec, x, len(y))
+        native = native_spec(spec, routed.names())
+        combined = routed.combined()
+        x_all = None if combined is None else combined.values
     else:
-        names = tuple(definition.mean.exog)
-        if names and regressors is None:
-            raise ValueError(f"the model's mean has the regressors {', '.join(names)}; pass them as x.")
-    x_all = None if regressors is None else regressors.select(names)
-    native = native_spec(spec, names)
+        native = definition
+        x_all = model_columns(definition, x, len(y), purpose="Fits")
     skip = max(held - native.mean.conditioning, 0)  # rows before the lag rows of the first scored row
     return PreparedSample(
         native=native,

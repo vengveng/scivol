@@ -119,8 +119,9 @@ Model::Model(const ModelSpec& spec) : spec_(spec)
                 "HAR windows must be strictly increasing, between 1 and 256");
     require(mean.ar == 0 || mean.har.empty(),
             "the mean has either AR lags or HAR windows; AR(p) is HAR(1, ..., p)");
-    for (const std::string& name : mean.exog) require(!name.empty(), "regressor names must not be empty");
+    for (const std::string& name : spec.regressors()) require(!name.empty(), "regressor names must not be empty");
     require(mean.width() <= Layout::max_mean, "the mean has more than 32 coefficients");
+    require(spec.variance_exog.size() <= Layout::max_variance_exog, "the variance takes at most 16 regressors");
 
     const Layout layout(spec);
     names_.assign(layout.dimension, "");
@@ -130,12 +131,17 @@ Model::Model(const ModelSpec& spec) : spec_(spec)
     std::copy(mean.exog.begin(), mean.exog.end(), names_.begin() + static_cast<std::ptrdiff_t>(layout.exog));
     for (std::size_t j = 0; j < mean.ma; ++j) names_[layout.ma + j] = indexed("ma", j + 1);
     family.names(spec, names_.data() + layout.volatility);
+    std::copy(spec.variance_exog.begin(), spec.variance_exog.end(),
+              names_.begin() + static_cast<std::ptrdiff_t>(layout.vexog));
     for (std::size_t i = 0; i < layout.shape_count; ++i) names_[layout.shapes + i] = layout.shape_domain[i].name;
-    for (std::size_t i = 0; i < mean.exog.size(); ++i)
+    auto unique = [&](const std::string& name, std::size_t at) {
         for (std::size_t j = 0; j < names_.size(); ++j)
-            if (j != layout.exog + i && names_[j] == mean.exog[i])
-                throw std::invalid_argument("the regressor name '" + mean.exog[i]
+            if (j != at && names_[j] == name)
+                throw std::invalid_argument("the regressor name '" + name
                                             + "' is also the name of another parameter; rename the regressor");
+    };
+    for (std::size_t i = 0; i < mean.exog.size(); ++i) unique(mean.exog[i], layout.exog + i);
+    for (std::size_t i = 0; i < layout.vexog_count; ++i) unique(spec.variance_exog[i], layout.vexog + i);
 
     // Constraint rows c(theta) >= 0 beyond the bounds:
     //   stable blocks of order >= 2   1 - kappa_k^2 >= 0, kappa the reflection coefficients
@@ -162,13 +168,37 @@ Model::Model(const ModelSpec& spec) : spec_(spec)
     }
 }
 
+namespace {
+
+// The variance regressors of rows [first, n) of x (n x columns, the variance's
+// columns `column`), checked against the family's sign requirement.
+std::vector<double> variance_rows(const ModelSpec& spec, std::span<const double> x, std::size_t columns,
+                                  std::span<const std::size_t> column, std::size_t first, std::size_t n)
+{
+    const std::size_t k = column.size();
+    std::vector<double> out((n - first) * k);
+    const bool nonnegative = detail::volatility_family(spec.volatility).regressors_nonnegative();
+    for (std::size_t t = first; t < n; ++t)
+        for (std::size_t j = 0; j < k; ++j) {
+            const double v = x[t * columns + column[j]];
+            if (nonnegative && !(v >= 0.0))
+                throw std::invalid_argument("the variance regressor '" + spec.variance_exog[j] + "' has negative values; "
+                    + detail::volatility_family(spec.volatility).component()
+                    + " keeps the variance positive only for nonnegative regressors (EGARCH takes any sign)");
+            out[(t - first) * k + j] = v;
+        }
+    return out;
+}
+
+}  // namespace
+
 // Regressor rows for the scored rows t = c, ..., n - 1 (c conditioning rows).
 Sample Model::prepare(std::span<const double> y, std::span<const double> x) const
 {
     const MeanSpec& mean = spec_.mean;
-    const std::size_t c = mean.conditioning(), k = mean.regressors();
+    const std::size_t c = mean.conditioning(), k = mean.regressors(), columns = spec_.columns();
     require(y.size() >= c + 2, "at least two observations beyond the mean's lags are required");
-    require(x.size() == y.size() * mean.exog.size(), "exogenous regressors must have one row per observation");
+    require(x.size() == y.size() * columns, "exogenous regressors must have one row per observation");
     double sum = 0.0;
     for (double v : y) {
         require(std::isfinite(v), "observations must be finite");
@@ -179,10 +209,13 @@ Sample Model::prepare(std::span<const double> y, std::span<const double> x) cons
     require(std::isfinite(seed) && seed > 0.0,
             "the conditioning variance mean(y^2) must be positive and representable; rescale the data");
 
-    Sample sample{y, seed, c, {}};
+    Sample sample{y, seed, c, {}, {}};
     sample.design.resize((y.size() - c) * k);
     for (std::size_t t = c; t < y.size(); ++t)
-        detail::regressor_row(mean, y.data(), x.data(), t, sample.design.data() + (t - c) * k);
+        detail::regressor_row(mean, y.data(), x.data(), columns, t, sample.design.data() + (t - c) * k);
+    std::vector<std::size_t> column(spec_.variance_exog.size());
+    for (std::size_t j = 0; j < column.size(); ++j) column[j] = mean.exog.size() + j;
+    sample.variance_design = variance_rows(spec_, x, columns, column, c, y.size());
     return sample;
 }
 
@@ -220,16 +253,21 @@ Sample Model::prepare(const ComparisonPlan& plan) const
 {
     const MeanSpec& mean = spec_.mean;
     require(mean.conditioning() <= plan.first_scored(), "the model's lags exceed the comparison conditioning");
-    std::vector<std::size_t> column(mean.exog.size());
-    for (std::size_t j = 0; j < mean.exog.size(); ++j) {
-        const auto found = std::find(plan.names().begin(), plan.names().end(), mean.exog[j]);
-        if (found == plan.names().end())
-            throw std::invalid_argument("the comparison has no regressor named '" + mean.exog[j] + "'");
-        column[j] = static_cast<std::size_t>(found - plan.names().begin());
-    }
+    auto columns_of = [&](const std::vector<std::string>& names) {
+        std::vector<std::size_t> column(names.size());
+        for (std::size_t j = 0; j < names.size(); ++j) {
+            const auto found = std::find(plan.names().begin(), plan.names().end(), names[j]);
+            if (found == plan.names().end())
+                throw std::invalid_argument("the comparison has no regressor named '" + names[j] + "'");
+            column[j] = static_cast<std::size_t>(found - plan.names().begin());
+        }
+        return column;
+    };
+    const std::vector<std::size_t> column = columns_of(mean.exog);
     const auto y = plan.y();
     const std::size_t c = plan.first_scored(), k = mean.regressors();
-    Sample sample{y, plan.variance_seed(), c, {}};
+    Sample sample{y, plan.variance_seed(), c, {}, {}};
+    sample.variance_design = variance_rows(spec_, plan.x(), plan.columns(), columns_of(spec_.variance_exog), c, y.size());
     require(k == 0 || sample.scored() <= std::numeric_limits<std::size_t>::max() / k,
             "the comparison regressor size overflows");
     sample.design.resize(sample.scored() * k);
@@ -238,7 +276,7 @@ Sample Model::prepare(const ComparisonPlan& plan) const
     const std::size_t m = column.size();
     for (std::size_t t = c; t < y.size(); ++t) {
         double* row = k ? sample.design.data() + (t - c) * k : nullptr;
-        detail::regressor_row(endogenous, y.data(), nullptr, t, row);
+        detail::regressor_row(endogenous, y.data(), nullptr, 0, t, row);
         for (std::size_t j = 0; j < m; ++j) row[k - m + j] = plan.x()[t * plan.columns() + column[j]];
     }
     return sample;
@@ -325,7 +363,7 @@ void Model::open_bounds(std::span<char> lower, std::span<char> upper) const
         if (layout.stable[b].count == 1) lower[layout.stable[b].at] = upper[layout.stable[b].at] = 1;
 }
 
-// Closed faces: nonnegative simplex members and closed shape bounds at their
+// Closed faces: nonnegative simplex members and closed scalar bounds at their
 // bound, and closed constraint rows at zero (GJR's alpha_i + gamma_i >= 0, an
 // integrated persistence <= 1), with the row's gradient as the inward normal.
 std::vector<double> Model::closed_face_normals(std::span<const double> theta) const
@@ -341,9 +379,8 @@ std::vector<double> Model::closed_face_normals(std::span<const double> theta) co
     };
     for (std::size_t k = 0; k < layout.simplex_count; ++k)
         if (layout.simplex_nonnegative[k] && theta[layout.simplex_index[k]] == 0.0) coordinate(layout.simplex_index[k]);
-    for (std::size_t k = 0; k < layout.shape_count; ++k)
-        if (layout.shape_domain[k].closed_lower && theta[layout.shapes + k] == layout.shape_domain[k].lower)
-            coordinate(layout.shapes + k);
+    for (std::size_t k = 0; k < d; ++k)  // closed scalar bounds: shapes, variance regressor coefficients
+        if (layout.scalar_entry[k] && layout.domain_closed_lower[k] && theta[k] == layout.domain_lower[k]) coordinate(k);
     const std::size_t m = constraint_count();
     if (std::find(open_constraints_.begin(), open_constraints_.end(), 0) == open_constraints_.end()) return normals;
     std::vector<double> values(m), jacobian(m * d);
@@ -462,6 +499,20 @@ std::vector<double> Model::start(const Sample& sample) const
     }
     for (std::size_t i = 0; i < layout.shape_count; ++i) theta[layout.shapes + i] = layout.shape_domain[i].start;
     layout.family->start(layout, sample.variance_seed, theta.data());
+    // Variance regressors at zero where their coefficients are free; where
+    // they are >= 0 (a closed bound the z chart does not reach), each carrying
+    // 5% of the intercept at its sample mean.
+    const std::size_t kv = layout.vexog_count;
+    if (kv && layout.family->regressors_nonnegative()) {
+        const std::size_t rows = sample.scored();
+        for (std::size_t j = 0; j < kv; ++j) {
+            double total = 0.0;
+            for (std::size_t t = 0; t < rows; ++t) total += sample.variance_design[t * kv + j];
+            const double average = total / static_cast<double>(rows);
+            const double share = 0.05 * theta[layout.volatility] / static_cast<double>(kv);
+            theta[layout.vexog + j] = average > 0.0 ? share / average : share;
+        }
+    }
     return theta;
 }
 
@@ -546,7 +597,7 @@ bool Model::on_persistence_face(std::span<const double> theta) const
 double Model::unconditional_variance(std::span<const double> theta) const
 {
     check_size(theta, dimension());
-    if (!evaluable(theta)) return std::numeric_limits<double>::quiet_NaN();
+    if (!evaluable(theta) || !spec_.variance_exog.empty()) return std::numeric_limits<double>::quiet_NaN();
     const Layout layout(spec_);
     return layout.family->unconditional_variance(*this, layout, theta);
 }

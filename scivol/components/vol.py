@@ -18,6 +18,11 @@ class VolatilityComponent(Component):
     `stationarity` declares the domain of the recursion: "covariance" (the
     textbook stationary domain, the default), "integrated" (persistence <= 1)
     or "none" (positivity only). The native family decides which it admits.
+
+    Variance regressors come with the data, fit(y, x={"volatility": Z}): each
+    column z adds delta * z_t to the intercept of the recursion's state (h_t,
+    log h_t for EGARCH, sigma_t^delta for APARCH). Except in EGARCH, the
+    regressors must be nonnegative and their coefficients are >= 0.
     """
 
     role = Role.VOLATILITY
@@ -46,10 +51,11 @@ class VolatilityComponent(Component):
         native.volatility = getattr(api.VolatilityKind, self.kind)
         native.p, native.q = self.p, self.q
         native.stationarity = getattr(api.Stationarity, self.stationarity)
+        native.variance_exog = list(regressors)
 
 
 class GARCH(VolatilityComponent):
-    """GARCH(p, q): h_t = omega + sum alpha_i e_{t-i}^2 + sum beta_j h_{t-j}."""
+    """GARCH(p, q): h_t = omega + delta' z_t + sum alpha_i e_{t-i}^2 + sum beta_j h_{t-j}."""
 
     kind, label = "garch", "GARCH"
 

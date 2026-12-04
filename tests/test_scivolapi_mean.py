@@ -36,12 +36,13 @@ def mean_spec(constant=True, ar=0, har=(), exog=0, ma=0) -> "api.MeanSpec":
     return spec
 
 
-def model_for(mean, volatility="garch", density="normal", p=1, q=1) -> "api.Model":
+def model_for(mean, volatility="garch", density="normal", p=1, q=1, variance_exog=0) -> "api.Model":
     spec = api.ModelSpec()
     spec.mean = mean
     spec.volatility = getattr(api.VolatilityKind, volatility)
     spec.p, spec.q = p, q
     spec.density = getattr(api.DensityKind, density)
+    spec.variance_exog = [f"z[{i}]" for i in range(1, variance_exog + 1)]
     return api.Model(spec)
 
 
@@ -54,17 +55,19 @@ def mean_point(mean) -> list[float]:
     return point
 
 
-def volatility_point(volatility, p, q, density) -> list[float]:
+def volatility_point(volatility, p, q, density, variance_exog=0) -> list[float]:
     shape = SHAPES[density]
+    # Variance regressor coefficients end the volatility block; EGARCH's are free.
+    zeta = ([0.12, -0.07, 0.05] if volatility == "egarch" else [0.03, 0.02, 0.01])[:variance_exog]
     if volatility == "garch":
-        return [0.08] + [0.10 / p for _ in range(p)] + [0.80 / q for _ in range(q)] + shape
+        return [0.08] + [0.10 / p for _ in range(p)] + [0.80 / q for _ in range(q)] + zeta + shape
     if volatility == "gjr":
-        return [0.08] + [0.05 / p] * p + [0.10 / p] * p + [0.80 / q] * q + shape
+        return [0.08] + [0.05 / p] * p + [0.10 / p] * p + [0.80 / q] * q + zeta + shape
     if volatility == "egarch":
-        return [0.02] + [0.15 / p] * p + [-0.08 / p] * p + [0.90 / q] * q + shape
+        return [0.02] + [0.15 / p] * p + [-0.08 / p] * p + [0.90 / q] * q + zeta + shape
     if volatility == "constant":
         return [0.6] + shape
-    return [0.05] + [0.08 / p] * p + [0.3 / p] * p + [0.85 / q] * q + [1.6] + shape
+    return [0.05] + [0.08 / p] * p + [0.3 / p] * p + [0.85 / q] * q + [1.6] + zeta + shape
 
 
 @pytest.fixture(scope="module")
@@ -95,11 +98,13 @@ def design(y, x, mean):
     return lags, np.array(rows).reshape(len(y) - lags, -1)
 
 
-def row_terms(y, x, mean, volatility, p, q, density, *, return_paths=False):
+def row_terms(y, x, mean, volatility, p, q, density, *, z=None, return_paths=False):
     """Each scored row's negative log-likelihood as a JAX function of theta.
 
     Scored rows start after the mean's largest y lag; the variance of the first
     scored row is mean(y^2) over all rows; pre-sample residuals are zero.
+    Variance regressors z (rows x k) add zeta' z_t to the state's intercept
+    from the second scored row on; their coefficients end the volatility block.
     """
     jax, jnp, jsp = _jax_modules()
     family, d = FAMILY[volatility], DENSITY_INDEX[density]
@@ -109,6 +114,8 @@ def row_terms(y, x, mean, volatility, p, q, density, *, return_paths=False):
     n = len(y) - lags
     h0 = float(np.mean(y * y))
     beta_start = m + 1 + (1 if family == 0 else 2) * p
+    kv = 0 if z is None else z.shape[1]
+    exog_rows = jnp.zeros((n, 1)) if z is None else jnp.asarray(z[lags:])
     end = beta_start + q + int(family == 3)
     name = ORACLE_NAMES[d]
 
@@ -124,7 +131,7 @@ def row_terms(y, x, mean, volatility, p, q, density, *, return_paths=False):
         _,residuals = jax.lax.scan(mean_step,jnp.zeros(max(1,mean.ma)),(scored,jnp.asarray(rows)))
         alpha = par[m + 1: m + 1 + p]
         gamma = par[m + 1 + p: beta_start]
-        beta, shape = par[beta_start: beta_start + q], par[end:]
+        beta, zeta, shape = par[beta_start: beta_start + q], par[end:end + kv], par[end + kv:]
         if family == 3:
             delta = par[end - 1]
             seed = jnp.asarray(h0) ** (delta / 2)
@@ -145,7 +152,7 @@ def row_terms(y, x, mean, volatility, p, q, density, *, return_paths=False):
             variance = jnp.full(n,par[m])
         else:
             def variance_step(history,t):
-                state = par[m]
+                state = par[m] + (jnp.dot(zeta, exog_rows[t]) if kv else 0.0)
                 for lag in range(p):
                     def shock_term():
                         e = residuals[t-1-lag]
@@ -179,10 +186,10 @@ def row_terms(y, x, mean, volatility, p, q, density, *, return_paths=False):
     return objective
 
 
-def oracle(theta, y, x, mean, volatility, p, q, density):
+def oracle(theta, y, x, mean, volatility, p, q, density, z=None):
     """Joint negative log-likelihood, gradient and Hessian by JAX."""
     jax, jnp, _ = _jax_modules()
-    rows = row_terms(y, x, mean, volatility, p, q, density)
+    rows = row_terms(y, x, mean, volatility, p, q, density, z=z)
 
     def objective(par):
         return jnp.sum(rows(par))
@@ -202,13 +209,23 @@ def assert_close(actual, expected, rtol):
     assert float(np.max(np.abs(np.asarray(actual) - expected))) <= rtol * scale
 
 
-def check_against_oracle(data, mean, volatility, density, p=1, q=1, tolerance=1e-11):
+def variance_regressors(data, volatility, k):
+    """k variance regressor columns: nonnegative ones, or signed ones for EGARCH."""
+    _, x = data
+    signed = np.column_stack([x[:, 1], x[:, 0], np.roll(x[:, 1], 1)])
+    columns = signed if volatility == "egarch" else np.column_stack([x[:, 0] ** 2, np.abs(x[:, 1]), np.zeros(len(x))])
+    return np.ascontiguousarray(columns[:, :k])
+
+
+def check_against_oracle(data, mean, volatility, density, p=1, q=1, tolerance=1e-11, variance_exog=0):
     y, x = data
-    model = model_for(mean, volatility, density, p, q)
-    theta = np.array(mean_point(mean) + volatility_point(volatility, p, q, density))
+    model = model_for(mean, volatility, density, p, q, variance_exog)
+    theta = np.array(mean_point(mean) + volatility_point(volatility, p, q, density, variance_exog))
     assert model.feasible(theta)
-    value, gradient, hessian = oracle(theta, y, x, mean, volatility, p, q, density)
-    out = api.Jet(model, y, np.ascontiguousarray(x[:, : len(mean.exog)]) if len(mean.exog) else None).theta(theta, 7)
+    z = variance_regressors(data, volatility, variance_exog) if variance_exog else None
+    value, gradient, hessian = oracle(theta, y, x, mean, volatility, p, q, density, z)
+    columns = np.column_stack([x[:, : len(mean.exog)]] + ([z] if variance_exog else []))
+    out = api.Jet(model, y, np.ascontiguousarray(columns) if columns.shape[1] else None).theta(theta, 7)
     assert out["status"] == "ok"
     assert out["value"] == pytest.approx(value, rel=tolerance)
     assert_close(out["gradient"], gradient, tolerance)
@@ -233,6 +250,23 @@ CASES = [  # (mean, volatility, density, p, q)
 @pytest.mark.parametrize("mean,volatility,density,p,q", CASES)
 def test_joint_jet_matches_ad_oracle(data, mean, volatility, density, p, q):
     check_against_oracle(data, mean_spec(**mean), volatility, density, p, q)
+
+
+VARIANCE_REGRESSOR_CASES = [  # (mean, volatility, density, p, q, variance regressors)
+    (dict(constant=False), "garch", "normal", 1, 1, 1),
+    (dict(ar=1), "garch", "student_t", 1, 1, 2),
+    (dict(ar=1, exog=1, ma=1), "gjr", "skew_t", 2, 1, 2),
+    (dict(), "egarch", "student_t", 1, 1, 2),
+    (dict(ar=1, ma=1), "egarch", "ged", 1, 2, 1),
+    (dict(ar=1), "aparch", "normal", 1, 1, 2),
+    (dict(ma=1), "aparch", "student_t", 1, 2, 1),
+    (dict(), "gjr", "normal", 1, 1, 3),
+]
+
+
+@pytest.mark.parametrize("mean,volatility,density,p,q,k", VARIANCE_REGRESSOR_CASES)
+def test_variance_regressors_match_ad_oracle(data, mean, volatility, density, p, q, k):
+    check_against_oracle(data, mean_spec(**mean), volatility, density, p, q, variance_exog=k)
 
 
 @pytest.mark.slow

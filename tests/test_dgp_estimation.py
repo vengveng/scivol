@@ -2820,6 +2820,53 @@ def test_standalone_mean_tensor_recovery(family, density):
 
 
 # -----------------------------------------------------------------------------
+# Variance regressors (GARCH-X), simulated independently of the library
+# -----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("family", ("GARCH", "GJR", "EGARCH", "APARCH"))
+def test_variance_regressor_recovery(family):
+    from scivol import APARCH, EGARCH, GARCH, GJRGARCH
+
+    rng = np.random.default_rng(5150)
+    n, burn = 4000, 300
+    z = np.exp(0.8 * rng.standard_normal(n + burn))  # nonnegative, like a realized variance
+    if family == "EGARCH":
+        z = np.log(z)  # EGARCH takes any sign: log realized variance
+    shocks = rng.standard_normal(n + burn)
+    truth = {"GARCH": [0.05, 0.06, 0.70, 0.30], "GJR": [0.05, 0.03, 0.08, 0.70, 0.30],
+             "EGARCH": [-0.05, 0.12, -0.06, 0.90, 0.25], "APARCH": [0.05, 0.06, 0.20, 0.70, 1.5, 0.25]}[family]
+    y = np.zeros(n + burn)
+    state, e = 0.5, 0.0
+    for t in range(n + burn):
+        if family == "GARCH":
+            omega, alpha, beta, zeta = truth
+            state = omega + zeta * z[t] + alpha * e * e + beta * state
+            h = state
+        elif family == "GJR":
+            omega, alpha, gamma, beta, zeta = truth
+            state = omega + zeta * z[t] + (alpha + gamma * (e < 0)) * e * e + beta * state
+            h = state
+        elif family == "EGARCH":
+            omega, alpha, gamma, beta, zeta = truth
+            u = e / np.sqrt(np.exp(state)) if t else 0.0
+            state = omega + zeta * z[t] + alpha * (abs(u) - np.sqrt(2 / np.pi)) + gamma * u + beta * state
+            h = np.exp(state)
+        else:
+            omega, alpha, gamma, beta, delta, zeta = truth
+            state = omega + zeta * z[t] + alpha * (abs(e) - gamma * e) ** delta + beta * state
+            h = state ** (2 / delta)
+        e = np.sqrt(h) * shocks[t]
+        y[t] = e
+    y, z = y[burn:], z[burn:]
+    spec = {"GARCH": GARCH, "GJR": GJRGARCH, "EGARCH": EGARCH, "APARCH": APARCH}[family](1, 1)
+    result = spec.fit(y, x={"volatility": z[:, None]})
+    assert result.success, result.convergence_message
+    assert result.params.index[-1] == "z[1]"
+    np.testing.assert_allclose(result.params.to_numpy(), truth, atol=0.1 if family != "APARCH" else 0.35, rtol=0.25)
+
+
+# -----------------------------------------------------------------------------
 # Run tests directly
 # -----------------------------------------------------------------------------
 

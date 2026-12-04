@@ -82,6 +82,11 @@ struct ModelCapabilities {
 };
 
 // What the user asked for. Compiled once into a Model.
+//
+// Variance regressors z_t (contemporaneous, like the mean's) enter the
+// recursion's state equation exactly as its intercept does: omega + delta' z_t
+// in h_t (GARCH, GJR), log h_t (EGARCH) or sigma_t^delta (APARCH). Their
+// coefficients end the volatility block and carry the regressors' names.
 struct ModelSpec {
     MeanSpec mean;
     VolatilityKind volatility = VolatilityKind::garch;
@@ -89,7 +94,18 @@ struct ModelSpec {
     std::size_t q = 1;  // GARCH (variance) lags; zero gives an ARCH recursion
     Stationarity stationarity = Stationarity::covariance;
     DensityKind density = DensityKind::normal;
+    std::vector<std::string> variance_exog;  // variance regressor names, in column order
     bool operator==(const ModelSpec&) const = default;
+
+    // Every regressor the model takes, in the column order of its x: the
+    // mean's, then the variance's.
+    [[nodiscard]] std::vector<std::string> regressors() const
+    {
+        std::vector<std::string> names = mean.exog;
+        names.insert(names.end(), variance_exog.begin(), variance_exog.end());
+        return names;
+    }
+    [[nodiscard]] std::size_t columns() const noexcept { return mean.exog.size() + variance_exog.size(); }
 };
 
 enum class RestrictionType { interior_equality, closed_boundary };
@@ -165,6 +181,7 @@ struct Sample {
     double variance_seed = 0.0;    // h of the first scored row, constant in the parameters
     std::size_t first_scored = 0;  // conditioning rows
     std::vector<double> design;    // scored rows x regressors, row-major
+    std::vector<double> variance_design;  // scored rows x variance regressors, row-major
 
     [[nodiscard]] std::size_t size() const noexcept { return y.size(); }
     [[nodiscard]] std::size_t scored() const noexcept { return y.size() - first_scored; }
@@ -182,8 +199,10 @@ public:
     [[nodiscard]] std::size_t dimension() const noexcept { return names_.size(); }
     [[nodiscard]] const std::vector<std::string>& parameter_names() const noexcept { return names_; }
 
-    // Sample plan for y and, with exogenous regressors, x (rows x exog, row-major,
-    // aligned with y). Throws std::invalid_argument for unusable data.
+    // Sample plan for y and, with exogenous regressors, x (rows x spec().columns(),
+    // row-major, aligned with y: the mean's columns, then the variance's).
+    // Throws std::invalid_argument for unusable data, including negative
+    // variance regressors where the family needs them nonnegative.
     [[nodiscard]] Sample prepare(std::span<const double> y, std::span<const double> x = {}) const;
     [[nodiscard]] Sample prepare(const ComparisonPlan& plan) const;
 
@@ -253,11 +272,13 @@ public:
     // Exact stationary E[h], as the volatility family computes it (GARCH, GJR
     // and APARCH at delta = 2: omega/(1-persistence); EGARCH: its stationary
     // exponential-moment product). Infinity means a divergent moment; NaN means
-    // unavailable, nonstationary, invalid, or not representable in double precision.
+    // unavailable (variance regressors, whose means are unknown), nonstationary,
+    // invalid, or not representable in double precision.
     [[nodiscard]] double unconditional_variance(std::span<const double> theta) const;
     // The news impact curve (Engle and Ng 1993): the next variance at each
     // latest residual, with the lagged variances at `variance` and the earlier
-    // residuals' terms at their expectation given it. NaN `variance`: the
+    // residuals' terms at their expectation given it, and variance regressors at
+    // zero. NaN `variance`: the
     // stationary level of the recursion's state, from which a simulation
     // starts (E[h] for GARCH and GJR, exp(E log h) for EGARCH, (E sigma^delta)^(2/delta)
     // for APARCH); throws std::domain_error when theta is nonstationary.

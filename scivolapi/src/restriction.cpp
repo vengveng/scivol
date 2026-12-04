@@ -92,8 +92,8 @@ bool compatible(const FitResult& f, const ModelSpec& spec, const ComparisonPlan&
 
 }  // namespace
 
-// The mean's coefficients one at a time, then the volatility family's and the
-// density's restrictions.
+// The mean's coefficients one at a time, the variance regressors', then the
+// volatility family's and the density's restrictions.
 std::vector<Restriction> Model::restrictions() const
 {
     using T = RestrictionType;
@@ -125,6 +125,14 @@ std::vector<Restriction> Model::restrictions() const
         const auto window = c.mean.har[i];
         c.mean.har.erase(c.mean.har.begin() + static_cast<std::ptrdiff_t>(i));
         builder.add(c, "mean.har[" + std::to_string(window) + "]", l.har + i, T::interior_equality);
+    }
+    // A variance regressor's coefficient at zero: on its closed bound where
+    // the family keeps it >= 0, inside the domain where it is free.
+    const T variance = l.family->regressors_nonnegative() ? T::closed_boundary : T::interior_equality;
+    for (std::size_t i = 0; i < spec_.variance_exog.size(); ++i) {
+        c = spec_;
+        c.variance_exog.erase(c.variance_exog.begin() + static_cast<std::ptrdiff_t>(i));
+        builder.add(c, "volatility." + spec_.variance_exog[i], l.vexog + i, variance);
     }
     l.family->restrictions(l, builder);
     detail::density_family(spec_.density).restrictions(l, builder);

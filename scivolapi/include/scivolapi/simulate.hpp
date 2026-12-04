@@ -17,8 +17,8 @@ struct Simulation {
 
 // Continues the model at theta past the end of the sample (y, x) along `paths`
 // paths of standardized innovations z (paths x horizon), which the caller draws
-// from the model's density at theta; e = sqrt(h) z. future_x holds the exogenous
-// rows of the horizon (horizon x exog). The sample is filtered exactly as the
+// from the model's density at theta; e = sqrt(h) z. future_x holds the
+// regressor rows of the horizon (horizon x spec.columns(), mean then variance). The sample is filtered exactly as the
 // likelihood conditions it. Throws std::invalid_argument for unusable input and
 // std::domain_error when theta or a path leaves the representable range.
 Simulation simulate(const Model& model, std::span<const double> theta, std::span<const double> y,
@@ -28,7 +28,8 @@ Simulation simulate(const Model& model, std::span<const double> theta, std::span
 // A series from the model alone (theta feasible), started at its stationary
 // values: the mean's lags at the unconditional mean (exogenous columns at their
 // average over x), the first variance at the unconditional variance (EGARCH: at
-// exp of the unconditional mean of log h). x: horizon x exog.
+// exp of the unconditional mean of log h), variance regressors at their average
+// over x. x: horizon x spec.columns().
 Simulation simulate_series(const Model& model, std::span<const double> theta, std::span<const double> x,
                            std::span<const double> z, std::size_t paths);
 

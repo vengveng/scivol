@@ -27,7 +27,7 @@ struct PathInput {
     const double* theta;
     double seed;               // variance of the first row after the lags
     std::size_t lags, observed, future;
-    const double* x;           // (lags + observed + future) x exog, or null without exogenous regressors
+    const double* x;           // (lags + observed + future) x spec.columns(), or null without regressors
     const double* z;           // paths x future standardized innovations
     std::size_t paths;
 };
@@ -65,12 +65,16 @@ PathStatus run_paths(const PathInput& in, PathBuffers& b)
     w.scale = b.scale;
     Sample seed;
     seed.variance_seed = in.seed;
+    const std::size_t columns = in.spec.columns(), kv = in.spec.variance_exog.size(), first = in.spec.mean.exog.size();
+    seed.variance_design.resize((in.observed + in.future) * kv);
+    for (std::size_t s = 0; s < in.observed + in.future; ++s)
+        for (std::size_t j = 0; j < kv; ++j) seed.variance_design[s * kv + j] = in.x[(in.lags + s) * columns + first + j];
     VolatilityStep step;
 
     // Conditional mean of row s (after the lags): r_s' b + sum_j ma_j e_{s-j}.
     double row[Layout::max_mean];
     auto mean = [&](std::size_t s) {
-        regressor_row(in.spec.mean, b.y, in.x, in.lags + s, row);
+        regressor_row(in.spec.mean, b.y, in.x, columns, in.lags + s, row);
         double mu = 0.0;
         for (std::size_t i = 0; i < k; ++i) mu += row[i] * theta[i];
         for (std::size_t j = 1, n = std::min(q, s); j <= n; ++j) mu += theta[k + j - 1] * b.e[s - j];

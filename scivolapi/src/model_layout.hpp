@@ -19,7 +19,8 @@ namespace scivolapi::detail {
 // Block structure of theta for a spec, and the chart that covers each entry.
 // theta = [mean | volatility | shapes] with
 //   mean        [const | ar_1..P | har_w.. | exog_1.. | ma_1..Q]
-//   volatility  the family's block (see its VolatilityFamily), from `volatility`
+//   volatility  the family's block (see its VolatilityFamily), from `volatility`,
+//               ending with the variance regressors' coefficients (from `vexog`)
 // Three kinds of chart:
 //   scalar   each independent entry has its own ScalarChart (the mean's constant,
 //            HAR and exogenous coefficients, the family's free and interval
@@ -41,7 +42,8 @@ namespace scivolapi::detail {
 struct Layout {
     static constexpr std::size_t max_order = 8;  // p, q, AR and MA orders <= 8 keep every scratch array small
     static constexpr std::size_t max_mean = 32;
-    static constexpr std::size_t max_dimension = max_mean + 1 + 3 * max_order + 1 + max_shapes;
+    static constexpr std::size_t max_variance_exog = 16;
+    static constexpr std::size_t max_dimension = max_mean + 1 + 3 * max_order + 1 + max_variance_exog + max_shapes;
     static constexpr std::size_t max_simplex = 3 * max_order;
     static constexpr std::size_t max_weights = max_order;
 
@@ -62,6 +64,7 @@ struct Layout {
     std::size_t mean = 0;                                    // mean entries, from index 0
     std::size_t ar = 0, har = 0, exog = 0, ma = 0;           // mean block starts
     std::size_t volatility = 0;                              // volatility block start
+    std::size_t vexog = 0, vexog_count = 0;                  // variance regressor coefficients
     std::size_t shapes = 0, shape_count = 0, dimension = 0;
     std::size_t simplex_count = 0;
     std::array<std::size_t, max_simplex> simplex_index{};
@@ -83,13 +86,15 @@ struct Layout {
     {
         const double inf = std::numeric_limits<double>::infinity();
         shape_count = shape_domain.size();
-        if (mean > max_mean) return;  // rejected by Model
+        if (mean > max_mean || spec.variance_exog.size() > max_variance_exog) return;  // rejected by Model
         ar = spec.mean.constant ? 1u : 0u;
         har = ar + spec.mean.ar;
         exog = har + spec.mean.har.size();
         ma = exog + spec.mean.exog.size();
         volatility = mean;
         shapes = volatility + family->size(spec);
+        vexog_count = spec.variance_exog.size();
+        vexog = shapes - vexog_count;
         dimension = shapes + shape_count;
         if (dimension > max_dimension) return;  // rejected by Model
 
@@ -98,6 +103,8 @@ struct Layout {
         for (std::size_t k = har; k < ma; ++k) scalar_at(k, -inf, inf);  // HAR and exogenous
         stable_at(ma, spec.mean.ma, -1.0, "invertible MA polynomial");
         family->chart(spec, *this);
+        const bool nonnegative = family->regressors_nonnegative();
+        for (std::size_t k = 0; k < vexog_count; ++k) scalar_at(vexog + k, nonnegative ? 0.0 : -inf, inf, nonnegative);
         for (std::size_t i = 0; i < shape_count; ++i)
             scalar_at(shapes + i, shape_domain[i].lower, shape_domain[i].upper, shape_domain[i].closed_lower);
     }

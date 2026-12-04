@@ -410,6 +410,9 @@ Kernel kernel_compiled(const ModelSpec& spec) noexcept
 template<class Density>
 Kernel kernel_with(const ModelSpec& spec) noexcept
 {
+    // Compiled orders have no variance regressors: their widths are constants.
+    if (!spec.variance_exog.empty())
+        return spec.mean.width() ? kernel_runtime<Density, true>(spec) : kernel_runtime<Density, false>(spec);
     if (spec.p == 1 && spec.q == 1 && spec.mean.constant && spec.mean.ar == 1 && spec.mean.ma == 1
         && spec.mean.har.empty() && spec.mean.exog.empty()) {
         const Kernel arma = with_recursions(spec.volatility, [&]<class F>() -> Kernel {

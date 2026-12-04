@@ -12,14 +12,15 @@
 namespace scivolapi::detail {
 
 // GARCH(p, q) and GJR-GARCH(p, q): the variance is linear in the parameters
-// given the past. theta = [omega, alpha_1..p, (gamma_1..p,) beta_1..q] and
+// given the past. theta = [omega, alpha_1..p, (gamma_1..p,) beta_1..q,
+// delta_1..k] with k variance regressors z_t, and
 //
 //   h_0 = seed (constant),
-//   h_t = omega + sum_{i<=min(p,t)} (alpha_i + gamma_i [e_{t-i} < 0]) e_{t-i}^2
+//   h_t = omega + delta' z_t + sum_{i<=min(p,t)} (alpha_i + gamma_i [e_{t-i} < 0]) e_{t-i}^2
 //               + sum_{j<=min(q,t)} beta_j h_{t-j}.
 //
 // Sensitivities follow by differentiating the recursion (D_0 = S_0 = 0):
-//   D_t = u_t + sum_j beta_j D_{t-j},  u_t = d(direct terms)/dtheta
+//   D_t = u_t + sum_j beta_j D_{t-j},  u_t = d(direct terms)/dtheta (u_t[delta] = z_t)
 //   S_t[a,b] = sum_j beta_j S_{t-j}[a,b] + [a = beta_j] D_{t-j}[b] + [b = beta_j] D_{t-j}[a]
 // and the step reports lambda = log h with dlambda = D / h, and S itself for the
 // curvature (d2lambda = S / h - dlambda dlambda', which it does not form).
@@ -46,16 +47,16 @@ public:
     static constexpr std::size_t adjoint_width = 4;  // below four local coordinates the forward recursion is cheaper
 
     explicit GarchVolatility(const ModelSpec& spec, std::size_t mean = 0) noexcept
-        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0)
+        : p_(spec.p), q_(spec.q), m_(Coupled ? mean : 0), k_(spec.variance_exog.size())
     {
     }
 
-    [[nodiscard]] std::size_t own() const noexcept { return beta_begin() + q(); }
+    [[nodiscard]] std::size_t own() const noexcept { return exog_begin() + exog(); }
     [[nodiscard]] std::size_t width() const noexcept { return own() + mean(); }
     [[nodiscard]] std::size_t ring_slots() const noexcept { return std::max<std::size_t>(q(), 1u); }
 
-    // h_t > 0 for all data: omega > 0, alpha_i >= 0, beta_j >= 0 and, for GJR,
-    // alpha_i + gamma_i >= 0 (gamma itself may be negative).
+    // h_t > 0 for all data (z_t >= 0): omega > 0, alpha_i >= 0, beta_j >= 0,
+    // delta >= 0 and, for GJR, alpha_i + gamma_i >= 0 (gamma itself may be negative).
     [[nodiscard]] bool evaluable(const double* theta) const noexcept
     {
         if (!(theta[0] >= 0.0) || !std::isfinite(theta[0])) return false;  // omega = 0: defined while h stays positive
@@ -74,8 +75,10 @@ public:
     {
         const std::size_t width = this->width(), m = packed_size(width), slots = ring_slots();
         double h = sample.variance_seed;
+        const double* z = exog() ? sample.variance_design.data() + t * exog() : nullptr;
         if (t > 0) {
             h = theta[0];
+            for (std::size_t k = 0; k < exog(); ++k) h += theta[exog_begin() + k] * z[k];
             for (std::size_t i = 1, n = std::min(p(), t); i <= n; ++i) {
                 const double e2 = w.e2[t - i];
                 h += theta[i] * e2;
@@ -93,6 +96,7 @@ public:
         std::fill_n(w.d, width, 0.0);
         if (t > 0) {
             w.d[0] = 1.0;
+            for (std::size_t k = 0; k < exog(); ++k) w.d[exog_begin() + k] = z[k];
             for (std::size_t i = 1, n = std::min(p(), t); i <= n; ++i) {
                 w.d[i] = w.e2[t - i];
                 if constexpr (Leverage) w.d[p() + i] = negative_indicator(w.e[t - i]) * w.e2[t - i];
@@ -210,8 +214,11 @@ private:
     [[nodiscard]] std::size_t q() const noexcept { return Q == std::dynamic_extent ? q_ : Q; }
     [[nodiscard]] std::size_t mean() const noexcept { return !Coupled ? 0u : M == std::dynamic_extent ? m_ : M; }
     [[nodiscard]] std::size_t beta_begin() const noexcept { return 1u + (Leverage ? 2u : 1u) * p(); }
+    [[nodiscard]] std::size_t exog_begin() const noexcept { return beta_begin() + q(); }
+    // Compiled orders are instantiated only without variance regressors (kernel_with).
+    [[nodiscard]] std::size_t exog() const noexcept { return P == std::dynamic_extent ? k_ : 0u; }
 
-    std::size_t p_, q_, m_;
+    std::size_t p_, q_, m_, k_;
 };
 
 }  // namespace scivolapi::detail
