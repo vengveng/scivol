@@ -73,7 +73,7 @@ Where a closed form exists scivol uses it, and otherwise it averages simulated p
 
 | Quantity | How it is computed |
 | --- | --- |
-| Mean, given future regressors | exact at every horizon |
+| Mean, given future regressors | exact at every horizon; with a [variance in the mean](models/mean.md#variance-in-the-mean), exact one step ahead and simulated afterwards |
 | Variance for constant variance, GARCH and GJR-GARCH | exact at every horizon |
 | Variance for EGARCH | exact at every horizon where the moments $E[\exp(a\vert z\vert+bz)]$ exist |
 | Variance for APARCH | exact one step ahead, simulated afterwards |
@@ -89,7 +89,7 @@ ValueError: the EGARCH variance forecast 2 steps ahead does not exist: E exp(a|z
 
 ## Regressors
 
-A model with regressors needs their future values, which are taken as known. Pass `x` with one row per step: a DataFrame is matched to the fitted regressors by column name, and an array of the same width is taken by position, so a model with $k$ regressors takes an array of shape `(horizon, k)`, or a one-dimensional array when $k=1$.
+A model with regressors needs their future values, which are taken as known. Pass `x` with one row per step: a DataFrame is matched to the fitted regressors by column name, and an array of the same width is taken by position, so a model with $k$ regressors takes an array of shape `(horizon, k)`, or a one-dimensional array when $k=1$. A model with [variance regressors](models/volatility.md#variance-regressors) takes them the way it was fitted, as `x={"volatility": Z}`, or `x={"mean": X, "volatility": Z}` when both layers have regressors.
 
 ```python
 import numpy as np

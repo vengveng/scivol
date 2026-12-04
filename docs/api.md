@@ -6,9 +6,10 @@ This page lists the public names of the `scivol` package with their signatures. 
 
 | Constructor | Role | Parameters |
 | --- | --- | --- |
-| `ARMA(p=0, q=0, constant=True)` | mean | AR and MA orders 0 to 8; regressors come from `x` |
-| `HAR(windows, q=0, constant=True)` | mean | increasing window lengths from 1 to 256, MA order 0 to 8; regressors come from `x` |
-| `GARCH(p=1, q=1, stationarity="covariance")` | volatility | shock and variance orders 0 to 8 |
+| `ARMA(p=0, q=0, constant=True, in_mean=None)` | mean | AR and MA orders 0 to 8; regressors come from `x`; `in_mean` is `None`, `"volatility"` or `"variance"` |
+| `HAR(windows, q=0, constant=True, in_mean=None)` | mean | increasing window lengths from 1 to 256, MA order 0 to 8; regressors come from `x`; `in_mean` as in ARMA |
+| `RegARMA(p=0, q=0, constant=True)` | mean | regression on `x` with ARMA(p, q) errors; orders 0 to 8 |
+| `GARCH(p=1, q=1, stationarity="covariance")` | volatility | shock and variance orders 0 to 8; regressors come from `x={"volatility": Z}` |
 | `GJRGARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH |
 | `EGARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH |
 | `APARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH; the power `delta` is estimated |
@@ -21,7 +22,7 @@ This page lists the public names of the `scivol` package with their signatures. 
 | `Hyperbolic()` | density | `rho`, `zeta` |
 | `VarianceGamma()` | density | `rho`, `lambda` |
 
-`stationarity` is `"covariance"`, `"integrated"` or `"none"`; EGARCH has no `"integrated"`. The equations, parameter names and domains are on the pages for [mean](models/mean.md), [volatility](models/volatility.md) and [density](models/densities.md) models. For model selection, `ARMA.up_to(p, q=0)` and the `up_to(p, q, stationarity="covariance")` method of each volatility class declare a largest model; see [model selection](selection.md#declaring-the-candidates).
+`stationarity` is `"covariance"`, `"integrated"` or `"none"`; EGARCH has no `"integrated"`. The equations, parameter names and domains are on the pages for [mean](models/mean.md), [volatility](models/volatility.md) and [density](models/densities.md) models. For model selection, `ARMA.up_to(p, q=0)`, `RegARMA.up_to(p, q=0)` and the `up_to(p, q, stationarity="covariance")` method of each volatility class declare a largest model; see [model selection](selection.md#declaring-the-candidates).
 
 `a + b` combines components into a `CompositeSpec`, in any order of terms. A specification has at most one component per role. Without a density it uses `Normal()`, without a volatility component it has constant variance, and without a mean it has zero mean. Every component also works as a specification on its own, so `GARCH(1, 1).fit(y)` fits GARCH with Normal innovations. `Component` is the base class of all components.
 
@@ -201,7 +202,7 @@ result = DCC(distribution="studentt").fit_from_residuals(eps, marginals=marginal
 ## Model selection
 
 ```text
-Search(*, mean=None, volatility=None, density=None, constant_variance=True, closure=True)
+Search(*, mean=None, volatility=None, density=None, constant_variance=None, closure=True)
 Search.fit(y, x=None, *, procedure=None, method="mle", n_jobs=None, hold_back=0,
            coordinates="automatic", maxiter=1000, accuracy=1e-10)  -> SelectionResult
 Auto(*, max_mean_order=5)
@@ -215,7 +216,7 @@ ConfidenceSet(reduction=GeneralToSpecific(), holdout=0.2, confidence=0.90,
               loss="log_score", refit_every=20, bootstrap_draws=4999, seed=None)
 ```
 
-`procedure=None` means `GeneralToSpecific()`. `InformationCriterion` used as a procedure needs `adequacy=True` or `False`, and `ConfidenceSet` needs a holdout of at least 500 observations. [Model selection](selection.md) describes the procedures and the `SelectionResult` attributes.
+`constant_variance=None` adds the constant-variance candidates the model admits, which excludes them with variance regressors or a variance in the mean; `True` requires them and `False` leaves them out. `procedure=None` means `GeneralToSpecific()`. `InformationCriterion` used as a procedure needs `adequacy=True` or `False`, and `ConfidenceSet` needs a holdout of at least 500 observations. [Model selection](selection.md) describes the procedures and the `SelectionResult` attributes.
 
 ## Batch and rolling results
 

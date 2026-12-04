@@ -103,6 +103,10 @@ The papers and books cited throughout these pages, in alphabetical order by auth
 
 - Engle, Robert F., and Bollerslev, Tim (1986). "Modelling the persistence of conditional variances." *Econometric Reviews*, **5**(1), 1–50. DOI: [10.1080/07474938608800095](https://doi.org/10.1080/07474938608800095).
 
+<a id="engle-lilien-robins-1987"></a>
+
+- Engle, Robert F., Lilien, David M., and Robins, Russell P. (1987). "Estimating time varying risk premia in the term structure: The ARCH-M model." *Econometrica*, **55**(2), 391–407. DOI: [10.2307/1913242](https://doi.org/10.2307/1913242).
+
 <a id="engle-manganelli-2004"></a>
 
 - Engle, Robert F., and Manganelli, Simone (2004). "CAViaR: Conditional autoregressive value at risk by regression quantiles." *Journal of Business & Economic Statistics*, **22**(4), 367–381. DOI: [10.1198/073500104000000370](https://doi.org/10.1198/073500104000000370).

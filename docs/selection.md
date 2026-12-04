@@ -39,7 +39,7 @@ GJR-GARCH(1,1)+SkewT           6    -2800.897821 5647.398057 adequate
 
 `table()` has one row for each of the 37 models fitted. `selection.selected` is the selected model fitted to the full sample, an ordinary result with `summary()`, `forecast()` and the rest.
 
-`Search` has the defaults `mean=[None]` (zero mean), no volatility components, `density=[Normal()]`, `constant_variance=True` and `closure=True`. With `closure=False`, only the declared models are candidates. Every candidate scores the same observations, from the largest mean lag or `hold_back`, whichever is later, with the same starting variance, so that their likelihoods can be compared. For the same reason a constant-variance model and `GARCH(0, 0)` are different candidates: the first estimates one variance for every row, the second starts from the common starting variance.
+`Search` has the defaults `mean=[None]` (zero mean), no volatility components, `density=[Normal()]`, `constant_variance=None` and `closure=True`. `constant_variance=None` adds a constant-variance candidate for each mean and density wherever the model admits one: not when `x` has [variance regressors](models/volatility.md#variance-regressors), which constant variance cannot take, nor for a mean with a [variance in the mean](models/mean.md#variance-in-the-mean). `True` requires these candidates and `False` leaves them out. With `closure=False`, only the declared models are candidates. Every candidate scores the same observations, from the largest mean lag or `hold_back`, whichever is later, with the same starting variance, so that their likelihoods can be compared. For the same reason a constant-variance model and `GARCH(0, 0)` are different candidates: the first estimates one variance for every row, the second starts from the common starting variance.
 
 ## General-to-specific search
 
@@ -73,7 +73,9 @@ The likelihood-ratio statistic for a parent model with log-likelihood $\ell_P$ a
 
 | Restriction | Reference distribution |
 | --- | --- |
-| Drop the intercept, the last AR or MA coefficient, any one regressor, or any one HAR window | chi-square |
+| Drop the intercept, the last AR or MA coefficient, any one mean regressor, any one HAR window, or the variance in the mean | chi-square |
+| Drop a GARCH, GJR-GARCH or APARCH variance regressor | chi-bar-square (its coefficient is nonnegative) |
+| Drop an EGARCH variance regressor | chi-square |
 | GARCH: drop the last shock or variance lag | chi-bar-square (the coefficient is on its bound under the null) |
 | GJR-GARCH: drop the last shock lag | chi-bar-square, for the two sign responses `alpha` and `alpha + gamma` |
 | GJR-GARCH: drop the last variance lag | chi-bar-square |
@@ -87,7 +89,7 @@ The likelihood-ratio statistic for a parent model with log-likelihood $\ell_P$ a
 
 When the null puts a parameter on the boundary of its domain, the statistic follows a chi-bar-square distribution, a mixture of chi-squares whose weights depend on the information matrix ([Self and Liang, 1987](references.md#self-liang-1987); [Andrews, 2001](references.md#andrews-2001)). scivol computes the weights in closed form for up to three boundary parameters and by numerical integration, to an absolute error of $10^{-6}$, for more. When other parameters also sit on their bounds, the distribution is no longer a chi-bar-square, and scivol simulates it with a fixed seed and reports the simulation error. A test whose p-value cannot be separated from the level within these errors is reported as unresolved.
 
-A fit at a likelihood kink, such as EGARCH with an estimated mean whose residual sits exactly at zero, is tested with the same laws. Its likelihood is not differentiable, but its population counterpart is, and the few residuals at zero move the statistic by a vanishing amount; in simulations of EGARCH with an AR(1) mean, the 5% tests at kink points rejected in 5–7% of cases (9% in one of eight settings), close to their rate at smooth fits. The search accepts only restrictions that have a reference distribution, which excludes those whose information matrix is singular and those that remove a parameter not identified under the null, such as the APARCH asymmetry. Each entry of `selection.tests` records the statistic, the distribution used, its weights or simulation error, the assumptions, the decision, and the reason for any failure.
+A fit at a likelihood kink, such as EGARCH with an estimated mean whose residual sits exactly at zero, is tested with the same laws. Its likelihood is not differentiable, but its population counterpart is, and the few residuals at zero move the statistic by a vanishing amount; in simulations of EGARCH with an AR(1) mean, the 5% tests at kink points rejected in 5–7% of cases (9% in one of eight settings), close to their rate at smooth fits. The search accepts only restrictions that have a reference distribution, which excludes those whose information matrix is singular and those that remove a parameter not identified under the null, such as the APARCH asymmetry. With a variance in the mean, the last shock lag is not offered while `archm` is free: without shocks the variance no longer moves with the data and `archm` is not identified. Each entry of `selection.tests` records the statistic, the distribution used, its weights or simulation error, the assumptions, the decision, and the reason for any failure.
 
 ## Information criteria
 

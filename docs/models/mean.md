@@ -10,7 +10,7 @@ where $m_t$ is the conditional mean, $h_t$ the conditional variance of the resid
 
 The parameter vector is ordered `[mean | volatility | density shapes]`. Parameter names use one-based lags: `const`, `ar[1]`, `har[5]` for the five-day average and `ma[1]`; each regressor's coefficient has the regressor's name. The same names appear in the summary report, as the index of `result.params` and in the parameter mappings passed to `fix` or `simulate`.
 
-There are two mean components, `ARMA` and `HAR`. Both take MA terms and regressors; they differ in how they parameterize the autoregressive part.
+There are three mean components. `ARMA` and `HAR` put the autoregressive terms on $y_t$ and differ in how they parameterize them; `RegARMA` puts them on the errors of a regression. All three take MA terms and regressors, and `ARMA` and `HAR` can also take the conditional volatility or variance as a regressor ([variance in the mean](#variance-in-the-mean)).
 
 ## ARMA
 
@@ -29,6 +29,48 @@ spec = ARMA(1, 1) + GARCH(1, 1) + StudentT()
 ```
 
 The first $p$ observations supply lags, and residuals before the sample are zero. With no regressors the unconditional mean is $c/(1-\sum_i\phi_i)$, which the MA coefficients do not affect. Mean forecasts are exact at every horizon. The model is the ARMA model of [Box and Jenkins (1970)](../references.md#box-jenkins-1970). In unconstrained coordinates, scivol represents the stationary and invertible polynomials by their partial autocorrelations, which map the stationary region one-to-one onto a box ([Barndorff-Nielsen and Schou, 1973](../references.md#barndorff-nielsen-schou-1973)).
+
+## Regression with ARMA errors
+
+`RegARMA(p=0, q=0, constant=True)` is a regression on the regressors passed to `fit` whose errors follow an ARMA process:
+
+$$
+y_t=c+x_t^{\mathsf T}\beta+u_t,\qquad
+u_t=\sum_{i=1}^{p}\phi_iu_{t-i}+\sum_{j=1}^{q}\vartheta_je_{t-j}+e_t.
+$$
+
+This is the model of R's `arima(xreg=)` and the regARIMA model of X-13ARIMA-SEATS without differencing. Its parameters have the names, order and domains of `ARMA(p, q)`, but $\beta$ is the whole effect of $x_t$ on $y_t$ and $c$ is the mean of $y_t$, whereas in `ARMA` the AR terms carry part of a regressor's effect into later periods ([Regressors](#regressors)). The example simulates a regression with AR(1) errors on a persistent regressor and fits both models:
+
+```python
+import numpy as np
+import pandas as pd
+from scivol import ARMA, RegARMA, GARCH
+
+rng = np.random.default_rng(21)
+x = pd.DataFrame({"rate": np.cumsum(rng.standard_normal(3000)) * 0.1})
+truth = {"const": 1.0, "ar[1]": 0.8, "rate": 0.5, "omega": 0.05, "alpha[1]": 0.08, "beta[1]": 0.9}
+y = (RegARMA(1, 0) + GARCH(1, 1)).simulate(3000, truth, x=x, burn=0, seed=4).data
+
+errors = (RegARMA(1, 0) + GARCH(1, 1)).fit(y, x=x)
+armax = (ARMA(1, 0) + GARCH(1, 1)).fit(y, x=x)
+print(errors.params[["const", "ar[1]", "rate"]].round(3))
+print(armax.params[["const", "ar[1]", "rate"]].round(3))
+```
+
+```text
+parameter
+const    1.126
+ar[1]    0.801
+rate     0.483
+Name: params, dtype: float64
+parameter
+const    0.227
+ar[1]    0.800
+rate     0.097
+Name: params, dtype: float64
+```
+
+`RegARMA` recovers $\beta=0.5$. The ARMA mean estimates about $(1-\phi_1)\beta=0.1$, the part of the effect that is new each period, because its AR term on $y_{t-1}$ already carries $\phi_1\beta x_{t-1}$, which is close to $\phi_1\beta x_t$ for a persistent regressor. Without AR terms the two models coincide. The first $p$ rows supply the lagged errors, residuals before the sample are zero, mean forecasts are exact at every horizon, and the unconditional mean is $c$ when there are no regressors. A variance in the mean is not available with `RegARMA`.
 
 ## HAR
 
@@ -98,11 +140,47 @@ print(result.forecast(3, x=future[["monday", "vix"]].to_numpy()).mean.round(4))
 [-0.1602 -0.0448 -0.1183]
 ```
 
-`x` may also name the layer its regressors belong to, as in `x={"mean": X}`, which is the same as `x=X`. A bare `x` goes to the only part of the model that takes regressors. At present that is always the mean: a volatility component takes no regressors, and `x={"volatility": X}` raises. A specification without a mean component also raises when given `x`.
+`x` may also name the layer its regressors belong to: `x={"mean": X}` is the same as `x=X`, `x={"volatility": Z}` gives the variance recursion [regressors of its own](volatility.md#variance-regressors), and `x={"mean": X, "volatility": Z}` gives both. A bare `x` goes to the mean when the specification has one and to the variance otherwise. The two layers' regressors must have different names, and the mean's come first in the parameter vector.
 
-The regressors enter the mean equation itself, as in the ARX model of the Python `arch` package. With AR terms, a change in $x_t$ therefore moves $y_t$ by $\beta$, $y_{t+1}$ by $\phi_1\beta$ and so on, and its long-run effect is $\beta/(1-\sum_i\phi_i)$. This is not the regression with ARMA errors, $y_t=x_t^{\mathsf T}\beta+u_t$ with ARMA disturbances $u_t$, that R's `arima(xreg=)` estimates. That model's $\beta$ is the contemporaneous effect only, and the two give different estimates once the mean has AR terms. Without AR terms they are the same model.
+In `ARMA` and `HAR` the regressors enter the equation for $y_t$ itself, as in the ARX model of the Python `arch` package. With AR terms, a change in $x_t$ therefore moves $y_t$ by $\beta$, $y_{t+1}$ by $\phi_1\beta$ and so on, and its long-run effect is $\beta/(1-\sum_i\phi_i)$. In `RegARMA` the AR terms act on the regression's errors instead, so $\beta$ is the whole effect and there is no carry-over; the [example above](#regression-with-arma-errors) fits both to the same data. Without AR terms the two are the same model.
 
 In a [model search](../selection.md), each regressor's coefficient is a restriction the search can test: a candidate drops a regressor by name and keeps the others.
+
+## Variance in the mean
+
+`ARMA` and `HAR` take `in_mean="volatility"` or `in_mean="variance"`, which adds the conditional standard deviation or variance to the mean with the coefficient `archm`:
+
+$$
+m_t=\ldots+\lambda\,g(h_t),\qquad g(h)=\sqrt h\ \text{(volatility)}\quad\text{or}\quad g(h)=h\ \text{(variance)}.
+$$
+
+This is the ARCH-in-mean model of [Engle, Lilien and Robins (1987)](../references.md#engle-lilien-robins-1987), in which $\lambda$ prices risk. `archm` follows the regressors' coefficients and precedes the MA terms, and it may have either sign. The mean now depends on the variance, which depends on past residuals, so the gradient and Hessian include the derivatives of $h_t$ in every mean residual. The variance must move with the data, through shocks ($p\ge1$) or [variance regressors](volatility.md#variance-regressors); otherwise $g(h_t)$ would repeat the intercept, and a specification without a volatility component raises.
+
+```python
+from scivol import ARMA, GARCH, StudentT
+
+spec = ARMA(0, 0, in_mean="volatility") + GARCH(1, 1) + StudentT()
+truth = {"const": 0.0, "archm": 0.1, "omega": 0.02, "alpha[1]": 0.08, "beta[1]": 0.9, "eta": 0.15}
+y = spec.simulate(3000, truth, seed=9).data
+
+result = spec.fit(y)
+print(result.params.round(3))
+print(round(result.std_errors["archm"], 3))
+```
+
+```text
+parameter
+const      -0.058
+archm       0.191
+omega       0.025
+alpha[1]    0.070
+beta[1]     0.887
+eta         0.139
+Name: params, dtype: float64
+0.103
+```
+
+The coefficient is estimated imprecisely even in 3000 observations, which is typical of the model. The one-step mean forecast $m_{T+1}$ is exact. Further ahead the mean depends on $E_T[g(h_{T+k})]$, which has no closed form for $\sqrt h$ and couples the mean to the variance path, so scivol computes the mean and variance of $y_{T+k}$ from simulated paths of the conditional mean $m_{T+k}$: $E_T[y_{T+k}]=E_T[m_{T+k}]$ and $\mathrm{Var}_T(y_{T+k})=E_T[h_{T+k}]+\mathrm{Var}_T(m_{T+k})$. The residual variance forecasts keep their closed forms. The unconditional mean is $(c+\lambda E[h_t])/(1-\sum_i\phi_i)$ with `in_mean="variance"` and NaN with `"volatility"`, where it would need $E[\sqrt{h_t}]$.
 
 ## Constant variance
 

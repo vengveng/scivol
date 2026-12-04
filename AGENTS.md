@@ -1,8 +1,9 @@
 # scivol Guide for AI Agents
 
-**Last updated:** 2026-11-08
+**Last updated:** 2026-12-04
 
-scivol fits univariate and multivariate volatility models (ARMA/HAR mean with regressors, GARCH,
+scivol fits univariate and multivariate volatility models (ARMA/HAR mean with regressors and
+ARCH-in-mean, regression with ARMA errors, GARCH-X,
 GJR-GARCH, EGARCH, APARCH, DCC; Normal, Student-t, Skew-t, GED, GH, NIG,
 Hyperbolic, Variance-Gamma densities). **The goal is the fastest correct volatility
 library available.** Correct means exact likelihoods and exact derivatives; fast
@@ -187,8 +188,10 @@ result = spec.fit(data, method="qmle")        # robust (sandwich) SEs
   construction and hold no fitted state.
 - Regressors are data: `fit(y, x=X)`, where `x` is one block (a DataFrame,
   named Series or array) or a mapping from layer (`"mean"`, `"volatility"`) to
-  a block; a bare block goes to the only layer that takes regressors. Columns
-  name the coefficients (`x[1]`, ... for an array). The native model carries the
+  a block. Columns
+  name the coefficients (`x[1]`, ... for an array; `z[1]`, ... in the volatility
+  layer). A bare block goes to the mean when there is one, else to the
+  variance; native x columns are the mean's, then the variance's. The native model carries the
   names; models whose names are fixed (fitted, search candidates) take columns
   by name. `scivol/_regressors.py` is the one place that routes them. Parameter names, sizes, domains,
   bounds and starts belong to the native model; results read them from it

@@ -101,6 +101,65 @@ $$
 
 The condition on $P$ makes $E[\sigma_t^\delta]$ finite. With Student-t or skewed-t innovations the power moment additionally requires $\delta\eta<1$. At general $\delta$ the persistence condition says nothing exact about $E[h_t]$, so `unconditional_variance` is reported only at $\delta=2$, where the recursion is a variance recursion, and is NaN otherwise. One-step variance forecasts are exact; later horizons average simulated paths.
 
+## Variance regressors
+
+Regressors $z_t$ passed as `x={"volatility": Z}` enter each recursion beside its intercept, $\omega+\delta^{\mathsf T}z_t$, in the equation the recursion is written in:
+
+$$
+h_t=\omega+\delta^{\mathsf T}z_t+\ldots\ \text{(GARCH, GJR-GARCH)},\qquad
+\log h_t=\omega+\delta^{\mathsf T}z_t+\ldots\ \text{(EGARCH)},\qquad
+\sigma_t^\delta=\omega+\delta^{\mathsf T}z_t+\ldots\ \text{(APARCH)}.
+$$
+
+This is the GARCH-X model, used, for example, to add a realized variance to a daily GARCH. Each coefficient takes its regressor's name, as a column of a DataFrame or a named Series, and an array's columns are named `z[1]`, `z[2]` and so on. The coefficients follow the recursion's own parameters, after `delta` in APARCH. Because $z_t$ enters $h_t$, the conditional variance given the past, it must be known one period before $y_t$: pass a lagged measure aligned with $y_t$, such as yesterday's realized variance in today's row.
+
+In GARCH, GJR-GARCH and APARCH an additive term can make the variance negative, so there the coefficients are $\delta_k\ge0$ and the regressors must be nonnegative; `fit` checks the data and names a column with negative values. In EGARCH the term is in the logarithm, so both the coefficients and the regressors may have any sign, and a log realized variance is the usual choice. The example simulates a GARCH-X series with a realized variance and fits both forms:
+
+```python
+import numpy as np
+import pandas as pd
+from scivol import GARCH, EGARCH
+
+rng = np.random.default_rng(5)
+rv = pd.Series(np.exp(0.8 * rng.standard_normal(2003)), name="rv")
+z = rv.to_frame()
+
+truth = {"omega": 0.05, "alpha[1]": 0.05, "beta[1]": 0.70, "rv": 0.30}
+y = GARCH(1, 1).simulate(2000, truth, x={"volatility": z.iloc[:2000]}, burn=0, seed=8).data
+
+result = GARCH(1, 1).fit(y, x={"volatility": z.iloc[:2000]})
+print(result.params.round(3))
+print(EGARCH(1, 1).fit(y, x={"volatility": np.log(z.iloc[:2000])}).params.round(3))
+```
+
+```text
+parameter
+omega       0.101
+alpha[1]    0.062
+beta[1]     0.640
+rv          0.272
+Name: params, dtype: float64
+parameter
+omega       0.088
+alpha[1]    0.108
+gamma[1]   -0.015
+beta[1]     0.788
+rv          0.209
+Name: params, dtype: float64
+```
+
+The persistence condition does not involve $\delta$. scivol does not model the regressors, so the unconditional variance of a model with variance regressors is NaN, forecasts and simulations take the regressors' future rows, and the news impact curve below holds them at zero. Forecasts add $\delta^{\mathsf T}z_{T+k}$ at each step, exactly where the recursion's forecast is exact:
+
+```python
+print(result.forecast(3, x={"volatility": z.iloc[2000:]}).residual_variance.round(3))
+```
+
+```text
+[2.17  1.799 1.43 ]
+```
+
+Dropping a regressor is a restriction that [model selection](../selection.md) can test. With a nonnegative coefficient its null lies on the boundary of the domain, so the likelihood-ratio test uses the chi-bar-square law; in EGARCH it is an ordinary chi-square test.
+
 ## News impact curves
 
 The news impact curve of [Engle and Ng (1993)](../references.md#engle-ng-1993) shows how the next variance responds to the latest residual $e_t$ when everything else is at its usual level. `result.news_impact(e)` evaluates it, continuing the example at the top of the page:
@@ -118,7 +177,7 @@ print(egarch.news_impact(shocks).round(3))
 [1.592 1.171 0.861 1.031 1.235]
 ```
 
-Both models respond more to negative residuals than to positive ones of the same size. Every lagged variance is held at a level $v$, and the earlier residuals enter through their expectation given it: $e^2$ as $v$ and $e^2I(e<0)$ as $\kappa v$ in GJR-GARCH, $(|e|-\gamma_ie)^\delta$ as $v^{\delta/2}E[(|z|-\gamma_iz)^\delta]$ in APARCH, and the EGARCH shock terms as zero. The EGARCH residual is standardized as $z=e/\sqrt v$. By default $v$ is the stationary level of the recursion, the one a simulation starts from: $E[h_t]$ for GARCH and GJR-GARCH, $\exp(E\log h_t)$ for EGARCH and $(E\sigma_t^\delta)^{2/\delta}$ for APARCH. The EGARCH curve is lower at zero here because $\exp(E\log h_t)$ is below $E[h_t]$. `news_impact(e, variance=v)` holds the lagged variances at a given $v$ instead, which a nonstationary estimate needs, since it has no stationary level.
+Both models respond more to negative residuals than to positive ones of the same size. Every lagged variance is held at a level $v$, and the earlier residuals enter through their expectation given it: $e^2$ as $v$ and $e^2I(e<0)$ as $\kappa v$ in GJR-GARCH, $(|e|-\gamma_ie)^\delta$ as $v^{\delta/2}E[(|z|-\gamma_iz)^\delta]$ in APARCH, and the EGARCH shock terms as zero. The EGARCH residual is standardized as $z=e/\sqrt v$. By default $v$ is the stationary level of the recursion, the one a simulation starts from: $E[h_t]$ for GARCH and GJR-GARCH, $\exp(E\log h_t)$ for EGARCH and $(E\sigma_t^\delta)^{2/\delta}$ for APARCH. The EGARCH curve is lower at zero here because $\exp(E\log h_t)$ is below $E[h_t]$. `news_impact(e, variance=v)` holds the lagged variances at a given $v$ instead, which a nonstationary estimate needs, since it has no stationary level. Variance regressors are held at zero.
 
 ## Declaring stationarity
 

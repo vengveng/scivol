@@ -13,8 +13,9 @@ the bounds and constraints (theta coordinates) and by the coordinate charts
 
 | Component | Parameters | Domain |
 |---|---|---|
-| `ARMA(p, q)` | `const, ar[1..p], <regressors>, ma[1..q]` | stationary AR, invertible MA |
-| `HAR(windows, q)` | `const, har[w]..., <regressors>, ma[1..q]` | stationary implied AR polynomial, invertible MA |
+| `ARMA(p, q)` | `const, ar[1..p], <regressors>, [archm], ma[1..q]` | stationary AR, invertible MA, `archm` free |
+| `HAR(windows, q)` | `const, har[w]..., <regressors>, [archm], ma[1..q]` | stationary implied AR polynomial, invertible MA, `archm` free |
+| `RegARMA(p, q)` | `const, ar[1..p], <regressors>, ma[1..q]` | stationary AR, invertible MA |
 | none (mean only) | `sigma2` | `sigma2 > 0` |
 | `GARCH(p, q)` | `omega, alpha[1..p], beta[1..q]` | `omega > 0`, `alpha, beta >= 0`, `sum alpha + sum beta < 1` |
 | `GJRGARCH(p, q)` | `omega, alpha, gamma, beta` | `omega > 0`, `alpha >= 0`, `alpha + gamma >= 0`, `beta >= 0`, `sum alpha + kappa sum gamma + sum beta < 1` with `kappa = E[z^2 1(z<0)]` |
@@ -28,6 +29,24 @@ the bounds and constraints (theta coordinates) and by the coordinate charts
 | `NormalInverseGaussian()` | `rho, zeta` | `abs(rho) < 1`, `zeta > 0` |
 | `Hyperbolic()` | `rho, zeta` | `abs(rho) < 1`, `zeta > 0` |
 | `VarianceGamma()` | `rho, lambda` | `abs(rho) < 1`, `lambda > 3/2` |
+
+Variance regressors (`x={"volatility": Z}`) add `delta' z_t` to the
+recursion's intercept (in `h`, `log h` for EGARCH, `sigma^delta` for APARCH);
+their coefficients, named by the columns, end the volatility block (after
+`delta` in APARCH). GARCH, GJR and APARCH require `delta_k >= 0` and
+nonnegative regressors, checked on the data; EGARCH's are free. At most 16.
+Compiled orders do not take them.
+
+`in_mean="volatility"` or `"variance"` adds `archm * sqrt(h_t)` or
+`archm * h_t` to the ARMA or HAR mean. The variance must move with the data:
+`p >= 1` or variance regressors. The residual's sensitivities then run over
+the whole local vector (the jet forms each row in two steps: the mean part
+without `h_t`, then `archm g(h_t)` after the recursion step).
+
+`RegARMA` is the regression with ARMA errors, `u_t = y_t - c - beta' x_t`
+following ARMA(p, q); its residual is bilinear in (phi, c, beta). No HAR
+windows and no variance in the mean. With the variance in the mean or ARMA
+errors, residual kink decomposition is off.
 
 All densities are standardized to zero mean and unit variance. Orders are at
 most 8 for `p`, `q` and the AR and MA parts; HAR windows at most 256.
@@ -101,6 +120,9 @@ outside the relevant domain. Warm starts do not fix the retained parameters.
 | Parent | Immediate restriction | Tested directions |
 |---|---|---|
 | Any mean | Drop intercept, last AR, last MA, any one regressor, or any one HAR window | Interior equalities |
+| ARMA, HAR with `in_mean` | Drop `archm` | Interior equality |
+| GARCH, GJR, APARCH | Drop any one variance regressor | Closed nonnegative boundary |
+| EGARCH | Drop any one variance regressor | Interior equality |
 | GARCH | Drop last shock or last variance lag | Closed nonnegative boundaries |
 | GJR | Drop last shock pair | Two closed boundaries, `c+ = alpha`, `c- = alpha + gamma` |
 | GJR | Drop last variance lag | Closed nonnegative boundary |
@@ -260,7 +282,7 @@ from the persistence of the lags actually present.
 
 | | Exact | Simulated |
 |---|---|---|
-| Mean and its variance (psi weights) | every horizon | |
+| Mean and its variance (psi weights) | every horizon; one step with `in_mean` | beyond one step with `in_mean`: `E m`, `E h + Var m` over the paths' conditional means |
 | GARCH, GJR variance | every horizon | |
 | EGARCH variance | every horizon, through E exp(a abs(z) + b z); Student-t and skew-t permit positive tail exponential moments only at `eta = 0` | |
 | APARCH variance | one step | beyond one step |
@@ -271,7 +293,10 @@ from the persistence of the lags actually present.
 `Model::unconditional_mean(theta)` returns `intercept / (1 - sum AR - sum HAR)`
 for a stable implied AR polynomial, including zero-mean and constant-only models.
 MA coefficients do not affect this mean. Exogenous-regressor means are not
-specified, so models with exogenous regressors return NaN.
+specified, so models with exogenous regressors return NaN. With
+`in_mean="variance"` the intercept adds `archm * E[h]`; `"volatility"` returns
+NaN. `RegARMA` returns the intercept. Variance regressors make
+`unconditional_variance` NaN.
 
 `Model::unconditional_variance(theta)` returns exact stationary `E[h]`:
 
