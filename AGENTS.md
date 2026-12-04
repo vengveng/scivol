@@ -309,9 +309,9 @@ pytest tests/ --run-slow      # include @pytest.mark.slow
 Slow tests (`--run-slow`) are the full oracle matrices and the parallel and
 multi-series suites.
 
-Heavy runs use the ab tasks in `.ab/tasks/`. Each job builds this tree in its
-own snapshot, so it works from any worktree and never touches the editable
-install:
+Heavy runs use the ab tasks in `.ab/tasks/`, which are machine-local and not
+tracked (a fresh clone or worktree has none). Each job builds this tree in its
+own snapshot and never touches the editable install:
 
 ```bash
 ab run scivol.test                                    # fast suite
