@@ -374,6 +374,8 @@ NB_MODULE(_scivolapi, m)
     nb::class_<ModelSpec>(m, "ModelSpec")
         .def(nb::init<>())
         .def("__deepcopy__", [](const ModelSpec& s, nb::dict) { return s; }, "memo"_a)
+        .def("__getstate__", [](const ModelSpec& s) { return spec_state(s); })
+        .def("__setstate__", [](ModelSpec& self, const SpecState& state) { new (&self) ModelSpec(spec_from(state)); })
         .def_rw("mean", &ModelSpec::mean)
         .def_rw("volatility", &ModelSpec::volatility)
         .def_rw("p", &ModelSpec::p)
@@ -559,20 +561,31 @@ NB_MODULE(_scivolapi, m)
           [](const Model& model, const Vector& theta, const Vector& y, const Matrix& z, const std::optional<Matrix>& x,
              const std::optional<Matrix>& future_x) {
               const std::vector<double> rows = exogenous(x), future = exogenous(future_x);
-              return simulation_dict(simulate(model, view(theta), view(y), rows, future, view(z), z.shape(0)));
+              auto paths = [&] {
+                  nb::gil_scoped_release release;
+                  return simulate(model, view(theta), view(y), rows, future, view(z), z.shape(0));
+              }();
+              return simulation_dict(std::move(paths));
           },
           "model"_a, "theta"_a, "y"_a, "z"_a, "x"_a = nb::none(), "future_x"_a = nb::none());
     m.def("simulate_series",
           [](const Model& model, const Vector& theta, const Matrix& z, const std::optional<Matrix>& x) {
               const std::vector<double> rows = exogenous(x);
-              return simulation_dict(simulate_series(model, view(theta), rows, view(z), z.shape(0)));
+              auto paths = [&] {
+                  nb::gil_scoped_release release;
+                  return simulate_series(model, view(theta), rows, view(z), z.shape(0));
+              }();
+              return simulation_dict(std::move(paths));
           },
           "model"_a, "theta"_a, "z"_a, "x"_a = nb::none());
     m.def("forecast",
           [](const Model& model, const Vector& theta, const Vector& y, std::size_t horizon,
              const std::optional<Matrix>& x, const std::optional<Matrix>& future_x, const std::optional<Matrix>& z) {
               const std::vector<double> rows = exogenous(x), future = exogenous(future_x), draws = exogenous(z);
-              Forecast f = forecast(model, view(theta), view(y), rows, future, horizon, draws, z ? z->shape(0) : 0);
+              Forecast f = [&] {
+                  nb::gil_scoped_release release;
+                  return forecast(model, view(theta), view(y), rows, future, horizon, draws, z ? z->shape(0) : 0);
+              }();
               nb::dict out;
               out["mean"] = owned_vector(std::move(f.mean));
               out["residual_variance"] = owned_vector(std::move(f.residual_variance));
@@ -642,10 +655,13 @@ NB_MODULE(_scivolapi, m)
           [](DensityKind kind, const std::vector<double>& shape, const Vector& z) {
               const std::size_t n = z.shape(0);
               std::vector<double> lower(n), upper(n);
-              for (std::size_t i = 0; i < n; ++i)
-                  if (detail::distribution(kind, shape.empty() ? nullptr : shape.data(), z.data()[i], lower[i], upper[i])
-                      != detail::ExpectationStatus::ok)
-                      throw std::domain_error("the distribution function could not be computed accurately");
+              {
+                  nb::gil_scoped_release release;
+                  for (std::size_t i = 0; i < n; ++i)
+                      if (detail::distribution(kind, shape.empty() ? nullptr : shape.data(), z.data()[i], lower[i],
+                                               upper[i]) != detail::ExpectationStatus::ok)
+                          throw std::domain_error("the distribution function could not be computed accurately");
+              }
               return nb::make_tuple(owned_vector(std::move(lower)), owned_vector(std::move(upper)));
           },
           "density"_a, "shape"_a, "z"_a, "Both tails P(Z <= z), P(Z > z) of the standardized density.");
@@ -668,9 +684,12 @@ NB_MODULE(_scivolapi, m)
           [](DensityKind kind, const std::vector<double>& shape, const Vector& z) {
               const std::size_t n = z.shape(0);
               std::vector<double> out(n);
-              if (detail::log_density(kind, shape.empty() ? nullptr : shape.data(), z.data(), n, out.data())
-                  != detail::ExpectationStatus::ok)
-                  throw std::domain_error("the density could not be evaluated at these shapes");
+              {
+                  nb::gil_scoped_release release;
+                  if (detail::log_density(kind, shape.empty() ? nullptr : shape.data(), z.data(), n, out.data())
+                      != detail::ExpectationStatus::ok)
+                      throw std::domain_error("the density could not be evaluated at these shapes");
+              }
               return owned_vector(std::move(out));
           },
           "density"_a, "shape"_a, "z"_a, "log f(z) of the standardized density.");
@@ -697,11 +716,14 @@ NB_MODULE(_scivolapi, m)
               std::vector<double> out(n);
               const double* s = shape.empty() ? nullptr : shape.data();
               bool ok = true;
-              if (upper) {
-                  for (std::size_t i = 0; i < n && ok; ++i)
-                      ok = detail::quantile_upper(kind, s, u.data()[i], out[i]) == detail::ExpectationStatus::ok;
-              } else {
-                  ok = detail::quantiles(kind, s, u.data(), n, out.data()) == detail::ExpectationStatus::ok;
+              {
+                  nb::gil_scoped_release release;
+                  if (upper) {
+                      for (std::size_t i = 0; i < n && ok; ++i)
+                          ok = detail::quantile_upper(kind, s, u.data()[i], out[i]) == detail::ExpectationStatus::ok;
+                  } else {
+                      ok = detail::quantiles(kind, s, u.data(), n, out.data()) == detail::ExpectationStatus::ok;
+                  }
               }
               if (!ok) throw std::domain_error("a quantile could not be computed accurately");
               return owned_vector(std::move(out));
@@ -712,9 +734,12 @@ NB_MODULE(_scivolapi, m)
           [](DensityKind kind, const std::vector<double>& shape, const Vector& u) {
               const std::size_t n = u.shape(0);
               std::vector<double> out(n);
-              if (detail::tail_means(kind, shape.empty() ? nullptr : shape.data(), u.data(), n, out.data())
-                  != detail::ExpectationStatus::ok)
-                  throw std::domain_error("a tail mean could not be computed accurately");
+              {
+                  nb::gil_scoped_release release;
+                  if (detail::tail_means(kind, shape.empty() ? nullptr : shape.data(), u.data(), n, out.data())
+                      != detail::ExpectationStatus::ok)
+                      throw std::domain_error("a tail mean could not be computed accurately");
+              }
               return owned_vector(std::move(out));
           },
           "density"_a, "shape"_a, "u"_a, "E[z | z <= F^-1(u)] of the standardized density.");

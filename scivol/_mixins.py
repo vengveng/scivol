@@ -22,11 +22,7 @@ class FitsMixin:
         """Fit one series, or fit each input column on separate native instances."""
         from ._fit import fit_spec
         from ._validation import small_sample_warning, validate_spec
-
-        from ._regressors import check_aligned
-
-        check_aligned(data, x)
-        index, name, values, columns = self._extract_pandas_info(data)
+        index, name, values, columns = self._extract_pandas_info(data, x)
         if columns is not None:
             if show_progress is None:
                 from ._settings import settings
@@ -89,7 +85,7 @@ class FitsMixin:
         if not isinstance(step, int) or step <= 0:
             raise ValueError("step must be a positive integer.")
 
-        _, _, values, _ = self._extract_pandas_info(data)
+        _, _, values, _ = self._extract_pandas_info(data, fit_kwargs.get("x"))
         n_obs = int(np.asarray(values).shape[0])
         if window > n_obs:
             raise ValueError("window cannot exceed the number of observations.")
@@ -138,7 +134,7 @@ class FitsMixin:
         """Evaluate the log-likelihood at fixed parameters without fitting."""
         from ._evaluation import loglikelihood
 
-        _, _, data_np, _ = self._extract_pandas_info(data)
+        _, _, data_np, _ = self._extract_pandas_info(data, x)
         return loglikelihood(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale)
 
     def score(
@@ -153,7 +149,7 @@ class FitsMixin:
         """Evaluate the score (gradient of the log-likelihood)."""
         from ._evaluation import score
 
-        _, _, data_np, _ = self._extract_pandas_info(data)
+        _, _, data_np, _ = self._extract_pandas_info(data, x)
         return score(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale)
 
     def hessian(
@@ -168,7 +164,7 @@ class FitsMixin:
         """Evaluate the Hessian of the log-likelihood."""
         from ._evaluation import hessian
 
-        _, _, data_np, _ = self._extract_pandas_info(data)
+        _, _, data_np, _ = self._extract_pandas_info(data, x)
         return hessian(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale)
 
     def filter(
@@ -183,7 +179,7 @@ class FitsMixin:
         """Run the model filter at fixed parameters and return the full state."""
         from ._evaluation import filter_state
 
-        _, _, data_np, _ = self._extract_pandas_info(data)
+        _, _, data_np, _ = self._extract_pandas_info(data, x)
         return filter_state(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale)
 
     def fix(
@@ -198,7 +194,7 @@ class FitsMixin:
         """Create a result-like fixed-parameter workflow without optimization."""
         from ._evaluation import fixed_result
 
-        index, name, data_np, _ = self._extract_pandas_info(data)
+        index, name, data_np, _ = self._extract_pandas_info(data, x)
         return fixed_result(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale, index=index,
                             name=name)
 
@@ -220,9 +216,13 @@ class FitsMixin:
     # Pandas helpers
     # -----------------------------------------------------------------
     def _extract_pandas_info(
-        self, data: Any,
+        self, data: Any, x: Any = None,
     ) -> Tuple[Optional[Any], Optional[str], np.ndarray, Optional[List[str]]]:
-        """Extract pandas index/name and convert to numpy."""
+        """Extract pandas index/name and convert to numpy, after checking that
+        pandas regressors `x` share the data's index."""
+        from ._regressors import check_aligned
+
+        check_aligned(data, x)
         try:
             import pandas as pd
 

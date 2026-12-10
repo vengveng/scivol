@@ -73,11 +73,27 @@ def test_regressors_must_share_the_index_of_the_data(returns):
         Search(mean=[ARMA(0, 0)], volatility=[GARCH(1, 1)]).fit(y, x=x.iloc[::-1])
     assert "x[1]" in spec.fit(y, x=x.to_numpy()).params.index  # a plain array is matched by position
 
+    with pytest.raises(ValueError, match="different indexes"):
+        spec.loglikelihood(y, spec.fit(y, x=x).params, x=x.iloc[::-1])
+
 
 def test_the_selected_model_is_refitted_with_the_hold_back(returns):
     search = Search(mean=[ARMA.up_to(1)], volatility=[GARCH(1, 1)], constant_variance=False)
     selection = search.fit(returns, hold_back=50)
     assert selection.selected.fit_info.effective_hold_back == 50
+
+
+def test_a_selection_survives_pickling(returns):
+    selection = Search(mean=[ARMA.up_to(1)], volatility=[GARCH(1, 1)]).fit(returns)
+    again = pickle.loads(pickle.dumps(selection))
+    assert again.selected_model == selection.selected_model
+    pd.testing.assert_series_equal(again.selected.params, selection.selected.params)
+    np.testing.assert_array_equal(again.selected.forecast(3).variance, selection.selected.forecast(3).variance)
+
+
+def test_a_result_at_supplied_parameters_has_no_bootstrap(returns, fitted):
+    with pytest.raises(ValueError, match="supplied parameters"):
+        GARCH(1, 1).fix(returns, fitted.params).bootstrap(replications=10)
 
 
 def test_a_wald_test_at_an_open_bound_is_on_the_boundary(fitted):

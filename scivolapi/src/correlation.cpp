@@ -200,10 +200,10 @@ void derivatives(const Layout& layout, const double* q, const double* first, con
         work.row[k] += joint.first;
         double shape_second = joint.second;
         for (std::size_t i = 0; i < n; ++i) {
-            const dc::Constant marginal = dc::student_tail(eps[i] * eps[i], eta, 3.0, order, 0.0);
+            // The marginal tail student_tail(eps^2, eta, 3, order, 0) is this kernel's t.
             const auto kernel = detail::t_kernel(eps[i], eta, order, 1.0, 0.0);
-            work.row[k] -= marginal.first + kernel.u * x_first[i];
-            if (order >= 2) shape_second -= marginal.second + 2.0 * kernel.ueta * x_first[i]
+            work.row[k] -= kernel.eta + kernel.u * x_first[i];
+            if (order >= 2) shape_second -= kernel.etaeta + 2.0 * kernel.ueta * x_first[i]
                 + kernel.uu * x_first[i] * x_first[i] + kernel.u * x_second[i];
         }
         if (order >= 2) work.h[k * d + k] += shape_second;

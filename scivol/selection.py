@@ -13,7 +13,7 @@ from numpy.typing import NDArray
 
 from . import _scivolapi as api
 from ._summary import Summary
-from ._fit import (_COORDINATES, PreparedSample, native_spec, present_fit,
+from ._fit import (_COORDINATES, PreparedSample, fit_record, native_spec, present_fit,
                    spec_from_native)
 from ._regressors import LAYERS, PREFIX, Regressors, Routed, block, check_aligned, layers
 from ._validation import validate_data, validate_hold_back
@@ -109,6 +109,12 @@ class Candidate:
     elapsed: float = 0.0
     warm_started: bool = False
     free: bool = False
+
+    def __getstate__(self):
+        state = dict(self.__dict__)
+        if state["fit"] is not None:
+            state["fit"] = fit_record(state["fit"])
+        return state
 
     @property
     def adequate(self):

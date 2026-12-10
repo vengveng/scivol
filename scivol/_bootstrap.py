@@ -106,6 +106,10 @@ def law_distance(a: NDArray[np.float64], b: NDArray[np.float64]) -> float:
 
 def bootstrap(result: "EstimationResult", replications: int = 499, *, m: Optional[int] = None, seed: Any = 0,
               n_jobs: Optional[int] = None) -> BootstrapResult:
+    method = str(result.method).lower()
+    if result.parameter_source == "supplied" or method not in ("mle", "qmle"):
+        raise ValueError("the bootstrap repeats a fit's estimator, and a result at supplied parameters "
+                         "(spec.fix) has none; bootstrap the result of spec.fit")
     model, y, x = result._native()
     theta = result._theta
     n = int(result.fit_info.likelihood_n_obs or result.n_obs)
@@ -119,7 +123,6 @@ def bootstrap(result: "EstimationResult", replications: int = 499, *, m: Optiona
         raise ValueError("m exceeds the regressor rows available for the replications")
     density = model.innovation_density(theta)
     seeds = np.random.default_rng(seed).integers(0, 2**63, size=replications)
-    method = str(result.method).lower()
 
     # Each replication draws its innovations once; every m on the grid uses
     # their first m (common random numbers across the grid). Regressors are

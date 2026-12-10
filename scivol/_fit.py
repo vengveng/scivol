@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
+from enum import Enum
+from types import SimpleNamespace
 from collections.abc import Mapping
 from typing import Any, Optional, Sequence
 
@@ -277,6 +279,20 @@ def fixed_values(model: api.Model, fixed: Any) -> dict[str, float]:
             raise ValueError(f"the fixed value of {name} must be finite")
         out[name] = value
     return out
+
+
+def fit_record(fit: Any) -> Any:
+    """A native fit's fields as a plain, picklable record with the same
+    attribute names (it no longer identifies the comparison plan it came from)."""
+    def plain(value: Any) -> Any:
+        if isinstance(value, list):
+            return [plain(item) for item in value]
+        if type(value).__module__ == api.__name__ and not isinstance(value, Enum):
+            return SimpleNamespace(**{name: plain(getattr(value, name)) for name in dir(value)
+                                      if not name.startswith("_") and not callable(getattr(value, name))})
+        return value
+
+    return plain(fit)
 
 
 def spec_from_native(definition: api.ModelSpec):

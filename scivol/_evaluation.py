@@ -260,7 +260,6 @@ class _Bound:
     def __init__(self, spec: Any, data: Any, params: Any, x: Any = None, hold_back: int = 0,
                  scale: Optional[float] = None) -> None:
         from ._fit import prepare_sample
-
         self.sample = prepare_sample(spec, data, x, hold_back, scale)
         self.y, self.x = self.sample.y, self.sample.x
         self.model = api.Model(self.sample.native)

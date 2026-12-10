@@ -10,8 +10,6 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import numpy as np
 
-from ._regressors import check_aligned
-
 if TYPE_CHECKING:
     from .result import EstimationResult
 
@@ -184,8 +182,7 @@ def fit_many_spec(
     if timeout is not None and (not np.isfinite(timeout) or timeout <= 0):
         raise ValueError("timeout must be a positive finite number of seconds.")
 
-    check_aligned(data, fit_kwargs.get("x"))
-    index, name, values, columns = owner._extract_pandas_info(data)
+    index, name, values, columns = owner._extract_pandas_info(data, fit_kwargs.get("x"))
     if columns is None:
         values = np.asarray(values, dtype=np.float64).reshape(-1, 1)
         columns = [str(name) if name is not None else "0"]
