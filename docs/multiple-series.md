@@ -14,26 +14,26 @@ returns = np.column_stack([0.7 * factor + garch.simulate(2000, [0.05, 0.1, 0.85]
                            for s in (2, 3, 4)])
 
 batch = (GARCH(1, 1) + StudentT()).fit_many(returns, n_jobs=3)
-print(batch.to_dataframe()[["success", "loglik", "n_iter", "warning_count"]])
+print(batch.table()[["success", "log_likelihood", "n_iter", "warning_count"]])
 print(batch.warnings["2"])
 ```
 
 ```text
-        success       loglik  n_iter  warning_count
+        success  log_likelihood  n_iter  warning_count
 series
-0          True -3215.201074      17              0
-1          True -3250.979106      16              0
-2          True -3145.029294      24              1
+0          True    -3215.201074      17              0
+1          True    -3250.979106      16              0
+2          True    -3145.029294      24              1
 ('the estimate is on the boundary of the domain; standard errors are not reported; fit(boundary="restricted") gives those of the model restricted to the binding conditions, and result.bootstrap() the m-out-of-n bootstrap',)
 ```
 
 For the third series the Student-t fit ends at `eta = 0`, which is the Normal density and a boundary of the domain, so it reports no standard errors. The result is a `BatchFitResult`, a mapping from series names to ordinary fitted results; series are named by DataFrame column, or by position as the strings `"0"`, `"1"` and so on. Fits run in `n_jobs` threads, by default up to four.
 
-`batch.succeeded` lists the series for which a result was returned and `batch.failed` those whose fit raised an exception. A returned fit can still have `success=False`, so check each `result.success`. Failed series appear in `batch.failures` as `BatchFitFailure` records with the fields `series`, `error_type`, `message`, `elapsed` and `timed_out`. `batch.warnings` maps each series to its warnings, `batch.warning_summary` counts them, and `to_dataframe()` tabulates everything.
+`batch.succeeded` lists the series for which a result was returned and `batch.failed` those whose fit raised an exception. A returned fit can still have `success=False`, so check each `result.success`. Failed series appear in `batch.failures` as `BatchFitFailure` records with the fields `series`, `error_type`, `message`, `elapsed` and `timed_out`. `batch.warnings` maps each series to its warnings, `batch.warning_summary` counts them, and `table()` tabulates everything.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `n_jobs` | `None` | Number of threads; `None` or `-1` uses up to four |
+| `n_jobs` | `None` | Number of threads; `None` uses up to four, and `-1` one per core |
 | `initial_results` | `None` | Starting estimates: a mapping by series name, a sequence in column order, or an earlier `BatchFitResult` |
 | `timeout` | `None` | Seconds after which a fit is recorded as timed out |
 | `on_error` | `"record"` | `"raise"` raises one combined error after all fits have run |

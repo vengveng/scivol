@@ -273,7 +273,7 @@ class _Bound:
         return out
 
 
-def loglikelihood(spec: Any, data: Any, params: Any, *, x: Any = None, hold_back: int = 0,
+def log_likelihood(spec: Any, data: Any, params: Any, *, x: Any = None, hold_back: int = 0,
                   scale: Optional[float] = None) -> float:
     return -float(_Bound(spec, data, params, x, hold_back, scale).evaluate(api.VALUE)["value"])
 

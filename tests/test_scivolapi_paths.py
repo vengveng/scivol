@@ -254,7 +254,7 @@ def test_fixed_parameter_evaluation_matches_the_fit(data):
     spec = ARMA(1, 1) + EGARCH(1, 1) + GED()
     result = spec.fit(y)
     theta = np.array(result.params)
-    assert native_eval.loglikelihood(spec, y, theta) == pytest.approx(result.log_likelihood, rel=1e-14)
+    assert native_eval.log_likelihood(spec, y, theta) == pytest.approx(result.log_likelihood, rel=1e-14)
     np.testing.assert_allclose(native_eval.hessian(spec, y, theta), -np.array(result.hessian), rtol=1e-12)
     assert np.max(np.abs(native_eval.score(spec, y, theta))) < 1e-3
     state = native_eval.filter_state(spec, y, theta)

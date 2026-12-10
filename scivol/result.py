@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from .components import Component
     from .spec import CompositeSpec
     from ._bootstrap import BootstrapResult
-    from ._evaluation import FilteredState, ForecastResult
+    from ._evaluation import FilteredState, ForecastResult, SimulationResult
     from ._distribution import Distribution
 
 
@@ -472,6 +472,21 @@ class EstimationResult:
         model, y, rows = self._native()
         return forecast(self.spec, model, self._theta, y, rows, horizon, x,
                         simulations=simulations, seed=seed)
+
+    def simulate(self, n_obs: int, *, seed: Any = None, x: Any = None) -> "SimulationResult":
+        """One path of n_obs rows continuing the sample from its end, at the
+        estimated parameters; `x` gives the regressors' future rows."""
+        from ._evaluation import SimulationResult, innovations, model_regressors
+
+        if not isinstance(n_obs, (int, np.integer)) or n_obs <= 0:
+            raise ValueError("n_obs must be a positive integer")
+        model, y, rows = self._native()
+        future = model_regressors(self.spec, model, x, int(n_obs), purpose="Simulations")
+        z = innovations(model.innovation_density(self._theta), 1, int(n_obs), seed)
+        out = api.simulate(model, self._theta, y, z, rows, future)
+        return SimulationResult(data=np.asarray(out["y"][0]), mean=np.asarray(out["mean"][0]),
+                                residuals=np.asarray(out["residual"][0]), sigma2=np.asarray(out["variance"][0]),
+                                innovations=np.asarray(z[0]))
 
     def bootstrap(self, replications: int = 499, *, m: Optional[int] = None, seed: Any = 0,
                   n_jobs: Optional[int] = None) -> "BootstrapResult":

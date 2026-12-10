@@ -57,8 +57,8 @@ def test_the_armax_equation_estimates_a_different_beta(series, regressor, fitted
 def test_without_ar_terms_it_is_the_armax_model(series, regressor):
     theta = {"const": 1.0, "rate": 0.8, "ma[1]": 0.2, "omega": 0.05, "alpha[1]": 0.08, "beta[1]": 0.88}
     x = regressor.iloc[:N]
-    a = (RegARMA(0, 1) + GARCH(1, 1)).loglikelihood(series, list(theta.values()), x=x)
-    b = (ARMA(0, 1) + GARCH(1, 1)).loglikelihood(series, list(theta.values()), x=x)
+    a = (RegARMA(0, 1) + GARCH(1, 1)).log_likelihood(series, list(theta.values()), x=x)
+    b = (ARMA(0, 1) + GARCH(1, 1)).log_likelihood(series, list(theta.values()), x=x)
     assert a == pytest.approx(b, rel=1e-14)
 
 

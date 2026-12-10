@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from collections import Counter
@@ -11,6 +10,8 @@ from typing import TYPE_CHECKING, Any, Dict, Optional
 import numpy as np
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from .result import EstimationResult
 
 
@@ -74,11 +75,9 @@ class BatchFitResult(Mapping[str, "EstimationResult"]):
             for message, count in counts.most_common()
         )
 
-    def to_dataframe(self):
-        try:
-            import pandas as pd
-        except ImportError as exc:
-            raise ImportError("BatchFitResult.to_dataframe() requires pandas.") from exc
+    def table(self) -> "pd.DataFrame":
+        """One row per series: status, success, log-likelihood, iterations, time and warnings."""
+        import pandas as pd
 
         rows = []
         for name, result in self.results.items():
@@ -88,7 +87,7 @@ class BatchFitResult(Mapping[str, "EstimationResult"]):
                     "series": name,
                     "status": "ok",
                     "success": result.success,
-                    "loglik": result.log_likelihood,
+                    "log_likelihood": result.log_likelihood,
                     "n_iter": result.n_iter,
                     "fit_time": result.time_elapsed,
                     "warm_started": result.fit_info.warm_started,
@@ -103,7 +102,7 @@ class BatchFitResult(Mapping[str, "EstimationResult"]):
                     "series": name,
                     "status": "timeout" if failure.timed_out else "failed",
                     "success": False,
-                    "loglik": np.nan,
+                    "log_likelihood": np.nan,
                     "n_iter": np.nan,
                     "fit_time": failure.elapsed,
                     "warm_started": False,
@@ -113,6 +112,9 @@ class BatchFitResult(Mapping[str, "EstimationResult"]):
                 }
             )
         return pd.DataFrame(rows).set_index("series")
+
+    def __repr__(self) -> str:
+        return f"BatchFitResult({len(self.results)} fitted, {len(self.failures)} failed)"
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,23 @@ class RollingFitResult(Sequence[RollingFitWindow]):
 
     def __len__(self) -> int:
         return len(self.windows)
+
+    def table(self) -> "pd.DataFrame":
+        """One row per window and series: the window's rows and label, then the
+        columns of BatchFitResult.table()."""
+        import pandas as pd
+
+        frames = [window.batch.table().reset_index().assign(start=window.start, stop=window.stop,
+                                                             label=window.label)
+                  for window in self.windows]
+        if not frames:
+            return pd.DataFrame()
+        frame = pd.concat(frames, ignore_index=True)
+        return frame[["start", "stop", "label", "series"] + [c for c in frame.columns
+                                                            if c not in ("start", "stop", "label", "series")]]
+
+    def __repr__(self) -> str:
+        return f"RollingFitResult({len(self.windows)} windows)"
 
 
 def _fit_many_worker(name, series, spec, index, initial, timeout, fit_kwargs):
@@ -203,9 +222,9 @@ def fit_many_spec(
         else:
             raise TypeError("initial_results must be a mapping, sequence, or BatchFitResult.")
 
-    workers = min(4, os.cpu_count() or 1) if n_jobs is None or n_jobs == -1 else int(n_jobs)
-    if workers <= 0:
-        raise ValueError("n_jobs must be a positive integer.")
+    from ._validation import workers as resolve_workers
+
+    workers = resolve_workers(n_jobs)
     spec = owner.spec
     tasks = [
         (

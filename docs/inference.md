@@ -169,11 +169,18 @@ print(boot.intervals(0.95).round(4))
 
 ```text
 2250 0 0.457
-[0.0264 0.0157 0.014  0.0191]
-[[0.     0.0895]
- [0.0434 0.107 ]
- [0.     0.    ]
- [0.8868 0.9602]]
+parameter
+omega       0.0264
+alpha[1]    0.0157
+alpha[2]    0.0140
+beta[1]     0.0191
+Name: std_errors, dtype: float64
+            lower   upper
+parameter
+omega      0.0000  0.0895
+alpha[1]   0.0434  0.1070
+alpha[2]   0.0000  0.0000
+beta[1]    0.8868  0.9602
 ```
 
 The result holds the refits' estimates in `draws`, the chosen `m`, and the number of failed refits. Here 46% of the refits put `alpha[2]` exactly on its bound. `std_errors` is the standard deviation of the bootstrap law, scaled to the sample size.
@@ -184,7 +191,7 @@ The result holds the refits' estimates in `draws`, the chosen `m`, and the numbe
 
 The standard errors of a DCC or CCC fit come from the correlation stage. They include the dependence of the target $\overline Q$ on the copula's $\eta$, but treat the marginal estimates and $\overline Q$ as known, so they leave out the estimation error of both. The two-step covariance of [Engle (2002)](references.md#engle-2002) adds it. In simulations and on stock panels it moved the standard errors by a few percent, far less than the gap between the robust and the Hessian standard errors ([measurements](benchmarks.md#measurements-behind-the-defaults)).
 
-`result.inference` gives the status of the correlation stage, using the names above. As in univariate results, `params`, the standard errors and the matrices `hessian`, `opg`, `cov_matrix` and `cov_robust` are indexed by parameter name.
+`result.fit_info.inference_status` gives the status of the correlation stage, using the names above, and the standard errors are `None` unless it is `available`. As in univariate results, `params`, the standard errors and the matrices `hessian`, `opg`, `cov_matrix` and `cov_robust` are indexed by parameter name.
 
 ## Limitations
 

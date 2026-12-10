@@ -91,3 +91,15 @@ def small_sample_warning(n_params: int, n_obs: int) -> Optional[str]:
     if n_obs < min_obs:
         return f"{n_obs} obs for {n_params} parameters; recommend >{min_obs}."
     return None
+
+
+def workers(n_jobs: Optional[int]) -> int:
+    """Threads for parallel fits: None uses up to four, -1 every core, a positive integer that many."""
+    import os
+
+    cores = os.cpu_count() or 1
+    if n_jobs is None:
+        return min(4, cores)
+    if isinstance(n_jobs, bool) or not isinstance(n_jobs, (int, np.integer)) or (n_jobs < 1 and n_jobs != -1):
+        raise ValueError("n_jobs must be None, -1 (every core) or a positive integer")
+    return cores if n_jobs == -1 else int(n_jobs)

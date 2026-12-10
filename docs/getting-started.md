@@ -130,7 +130,7 @@ To evaluate a model at parameters you supply, without estimating anything:
 
 ```python
 fixed = spec.fix(y, result.params)       # a result object at these parameters
-spec.loglikelihood(y, result.params)
+spec.log_likelihood(y, result.params)
 spec.score(y, result.params)             # gradient of the log-likelihood
 spec.hessian(y, result.params)
 ```

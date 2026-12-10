@@ -23,6 +23,7 @@ from numpy.typing import NDArray
 from . import _scivolapi as api
 from ._evaluation import model_regressors
 from ._summary import Summary
+from .result import FitMetadata, _p_value
 from .components import GARCH, Normal
 
 if TYPE_CHECKING:
@@ -340,6 +341,15 @@ class RollingDCCResult(Sequence[RollingDCCWindow]):
     def __len__(self) -> int:
         return len(self.windows)
 
+    def table(self) -> pd.DataFrame:
+        """One row per window: its rows and label, success, log-likelihood and the estimates."""
+        rows = [{"start": w.start, "stop": w.stop, "label": w.label, "success": w.result.success,
+                 "log_likelihood": w.result.log_likelihood, **w.result.params.to_dict()} for w in self.windows]
+        return pd.DataFrame(rows)
+
+    def __repr__(self) -> str:
+        return f"RollingDCCResult({len(self.windows)} windows)"
+
 
 def correlation_model(p: int, q: int, distribution: str) -> "api.CorrelationModel":
     spec = api.CorrelationSpec()
@@ -362,7 +372,10 @@ class _CorrelationResultMixin:
     (the DCC coefficients; zeros for CCC) on the residuals `_eps` with target `Qbar`."""
 
     N: int
+    T: int
     Qbar: NDArray[np.float64]
+    log_likelihood: float
+    fit_info: FitMetadata
     univariate_results: Optional[List["EstimationResult"]]
     distribution: str
     _eps: Optional[NDArray[np.float64]]
@@ -372,6 +385,134 @@ class _CorrelationResultMixin:
 
     def _model_name(self) -> str:
         return type(self).__name__.replace("Result", "")
+
+    # Estimates, inference and the parameter table -------------------------- #
+    @property
+    def K(self) -> int:
+        return int(self.theta.size)
+
+    def _names(self) -> pd.Index:
+        return pd.Index(self.param_names, name="parameter", dtype=object)
+
+    def _vector(self, values: Optional[NDArray[np.float64]], name: str) -> Optional[pd.Series]:
+        return None if values is None else pd.Series(values, index=self._names(), name=name, dtype=np.float64)
+
+    def _matrix(self, values: Optional[NDArray[np.float64]]) -> Optional[pd.DataFrame]:
+        return None if values is None else pd.DataFrame(values, index=self._names(), columns=self._names())
+
+    @property
+    def params(self) -> pd.Series:
+        return pd.Series(self.theta, index=self._names(), name="params", dtype=np.float64)
+
+    @property
+    def hessian(self) -> Optional[pd.DataFrame]:
+        """Hessian of the correlation stage's negative log-likelihood."""
+        return self._matrix(getattr(self, "_hessian", None))
+
+    @property
+    def opg(self) -> Optional[pd.DataFrame]:
+        return self._matrix(getattr(self, "_opg", None))
+
+    @property
+    def cov_matrix(self) -> Optional[pd.DataFrame]:
+        return self._matrix(getattr(self, "_cov_matrix", None))
+
+    @property
+    def cov_robust(self) -> Optional[pd.DataFrame]:
+        return self._matrix(getattr(self, "_cov_robust", None))
+
+    def _errors(self, robust: bool = False) -> Optional[NDArray[np.float64]]:
+        if self.K == 0:
+            return np.zeros(0)
+        covariance = getattr(self, "_cov_robust" if robust else "_cov_matrix", None)
+        return None if covariance is None else np.sqrt(np.diag(covariance))
+
+    @property
+    def std_errors(self) -> Optional[pd.Series]:
+        """Standard errors of the correlation stage, or None where its inference is not available."""
+        return self._vector(self._errors(), "std_errors")
+
+    @property
+    def std_errors_robust(self) -> Optional[pd.Series]:
+        return self._vector(self._errors(robust=True), "std_errors_robust")
+
+    def _coefficient_tests(self, robust: bool = False) -> Optional[list[dict]]:
+        se = self._errors(robust)
+        if se is None:
+            return None
+        nan = {"statistic": np.nan, "p_value": np.nan, "status": "not_estimable"}
+        return [api.coefficient_test(float(c), float(e), self.T - self.K) if np.isfinite(e) and e > 0 else nan
+                for c, e in zip(self.theta, se)]
+
+    @property
+    def tvalues(self) -> Optional[pd.Series]:
+        tests = self._coefficient_tests()
+        return None if tests is None else self._vector(np.array([t["statistic"] for t in tests]), "tvalues")
+
+    @property
+    def pvalues(self) -> Optional[pd.Series]:
+        tests = self._coefficient_tests()
+        return None if tests is None else self._vector(np.array([_p_value(t) for t in tests]), "pvalues")
+
+    def table(self, robust: bool = False) -> pd.DataFrame:
+        """The parameter table: estimate, standard error, t-statistic and p-value
+        (robust=True: from the sandwich covariance)."""
+        se = self._errors(robust)
+        tests = self._coefficient_tests(robust)
+        nan = np.full(self.K, np.nan)
+        return pd.DataFrame({
+            "estimate": self.theta,
+            "std_error": nan if se is None else se,
+            "t_value": nan if tests is None else [t["statistic"] for t in tests],
+            "p_value": nan if tests is None else [_p_value(t) for t in tests],
+        }, index=self._names(), dtype=np.float64)
+
+    def _criteria(self) -> Any:
+        return api.information_criteria(self.log_likelihood, self.K, self.T)
+
+    @property
+    def aic(self) -> float:
+        return self._criteria()[0]
+
+    @property
+    def bic(self) -> float:
+        return self._criteria()[1]
+
+    @property
+    def hqic(self) -> float:
+        return self._criteria()[2]
+
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        return tuple(self.fit_info.warnings)
+
+    def _warning_lines(self) -> List[str]:
+        if not self.warnings:
+            return []
+        return ["-" * 72, "  Warnings:"] + [f"  * {w}" for w in self.warnings]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Key results as plain values."""
+        out: dict[str, Any] = {
+            "model": self._model_name() if self.K == 0 else f"DCC({self.p},{self.q})",
+            "distribution": self.distribution, "log_likelihood": self.log_likelihood,
+            "aic": self.aic, "bic": self.bic, "hqic": self.hqic, "n_obs": self.T, "n_series": self.N,
+            "n_params": self.K, "success": self.success, "n_iter": self.n_iter,
+            "time_elapsed": self.time_elapsed, "fit_info": self.fit_info.to_dict(),
+            "warnings": list(self.warnings), "parameters": dict(zip(self.param_names, map(float, self.theta))),
+            "unconditional_corr": _normalize_correlation(self.Qbar).tolist(),
+        }
+        for key, robust in (("std_errors", False), ("std_errors_robust", True)):
+            errors = self._errors(robust)
+            if errors is not None:
+                out[key] = errors.tolist()
+        return out
+
+    def __repr__(self) -> str:
+        model = "CCC" if self.K == 0 else f"DCC({self.p},{self.q})"
+        copula = "" if self.distribution == "gaussian" else ", Student-t copula"
+        status = "success" if self.success else "failed"
+        return f"{type(self).__name__}({model}{copula}, N={self.N}, LL={self.log_likelihood:.4f}, {status})"
 
     def _resolve_pair(self, series_i: Union[int, str], series_j: Union[int, str]) -> Tuple[int, int]:
         def _resolve(key: Union[int, str]) -> int:
@@ -437,16 +578,25 @@ class _CorrelationResultMixin:
             object.__setattr__(self, "_Rt_cache", np.asarray(out["correlations"]))
         return self._Rt_cache
 
-    def _joint_paths(self, paths: int, horizon: int, seed: Any, x: Any, method: str) -> dict[str, NDArray[np.float64]]:
-        """Correlation-driven innovations and every marginal continued along them: paths x horizon (x series)."""
-        marginals = self._require_univariate_results(method)
+    def _marginal_laws(self) -> List["api.InnovationDensity"]:
+        """The marginal densities the copula was fitted with; Normal where none were given."""
+        if self._marginals:
+            return list(self._marginals)
+        return [api.InnovationDensity(api.DensityKind.normal, [])] * self.N
+
+    def _correlation_paths(self, paths: int, horizon: int, seed: Any) -> dict[str, NDArray[np.float64]]:
+        """Simulated correlations and copula innovations: paths x horizon (x series)."""
         rng = np.random.default_rng(seed)
         normals = rng.standard_normal((paths, horizon, self.N))
         eta = self._copula_eta()
         chi2 = None if eta is None or eta == 0.0 else rng.gamma(0.5 / eta, 2.0 * eta, (paths, horizon))
         model, theta = self._correlation()
-        correlation = api.simulate_correlation(model, theta, self._eps, [_marginal_density(m) for m in marginals],
-                                               normals, chi2, self.Qbar)
+        return api.simulate_correlation(model, theta, self._eps, self._marginal_laws(), normals, chi2, self.Qbar)
+
+    def _joint_paths(self, paths: int, horizon: int, seed: Any, x: Any, method: str) -> dict[str, NDArray[np.float64]]:
+        """Correlation-driven innovations and every marginal continued along them: paths x horizon (x series)."""
+        marginals = self._require_univariate_results(method)
+        correlation = self._correlation_paths(paths, horizon, seed)
         future = _resolve_per_series_inputs(x, self.N, self._columns, label="x")
         columns = {key: np.empty((paths, horizon, self.N)) for key in ("y", "mean", "residual", "variance")}
         for i, marginal in enumerate(marginals):
@@ -468,8 +618,7 @@ class _CorrelationResultMixin:
         if horizon <= 0:
             raise ValueError("horizon must be positive")
         paths = 1 if horizon == 1 else int(simulations)
-        correlation = self._joint_paths(paths, horizon, seed, None, "forecast_correlation")["correlation"]
-        return np.mean(correlation, axis=0)
+        return np.mean(self._correlation_paths(paths, horizon, seed)["correlation"], axis=0)
 
     def forecast(self, horizon: int = 10, *, x: Any = None, simulations: int = 10_000,
                  seed: Any = 0) -> MultivariateForecastResult:
@@ -541,18 +690,17 @@ class _CorrelationResultMixin:
         return out
 
 
-@dataclass
+@dataclass(repr=False)
 class CCCResult(_CorrelationResultMixin):
     """Result of a CCC estimation: R = Qbar normalized to a correlation matrix
     (`unconditional_corr`). CCC has no estimated correlation parameters."""
 
-    nll: float
+    log_likelihood: float
     T: int
     N: int
     Qbar: NDArray[np.float64]
-    converged: bool
-    nit: int
     time_elapsed: float
+    fit_info: FitMetadata = field(default_factory=FitMetadata)
     distribution: str = "gaussian"
     univariate_results: Optional[List["EstimationResult"]] = None
     _eps: Optional[NDArray[np.float64]] = field(default=None, repr=False)
@@ -562,28 +710,21 @@ class CCCResult(_CorrelationResultMixin):
     _Rt_cache: Optional[NDArray[np.float64]] = field(default=None, repr=False)
 
     @property
-    def K(self) -> int:
-        return 0
-
-    @property
     def theta(self) -> NDArray[np.float64]:
         return np.zeros(0, dtype=np.float64)
 
     @property
-    def params(self) -> pd.Series:
-        return pd.Series(np.zeros(0), index=pd.Index([], name="parameter", dtype=object), name="params")
+    def param_names(self) -> tuple[str, ...]:
+        return ()
 
     @property
-    def log_likelihood(self) -> float:
-        return -self.nll * self.T
+    def success(self) -> bool:
+        """CCC is computed in closed form."""
+        return True
 
     @property
-    def aic(self) -> float:
-        return api.information_criteria(self.log_likelihood, 0, self.T)[0]
-
-    @property
-    def bic(self) -> float:
-        return api.information_criteria(self.log_likelihood, 0, self.T)[1]
+    def n_iter(self) -> int:
+        return 0
 
     @property
     def average_correlation(self) -> float:
@@ -596,58 +737,42 @@ class CCCResult(_CorrelationResultMixin):
         return correlation_model(1, 1, "gaussian"), np.zeros(2)
 
     def summary(self) -> Summary:
-        lines = []
-        lines.append("=" * 72)
-        lines.append(f"{'CCC Estimation Results':^72}")
-        lines.append("=" * 72)
-        lines.append("  Model: CCC")
-        lines.append("  Method: Closed-form constant correlation")
-        lines.append(
-            f"  Obs: {self.T}  Series: {self.N}  "
-            f"Converged: {self.converged}"
-        )
-        lines.append(f"  Time: {self.time_elapsed:.4f}s  Iterations: {self.nit}")
-        lines.append(
-            f"  Log-lik: {self.log_likelihood:.4f}  "
-            f"AIC: {self.aic:.4f}  BIC: {self.bic:.4f}"
-        )
-        lines.append(f"  Marginals stored: {'Yes' if self.univariate_results is not None else 'No'}")
-        lines.append("-" * 72)
-        lines.append(f"  Average pairwise correlation: {self.average_correlation:.6f}")
+        lines = ["=" * 72, f"{'CCC Estimation Results':^72}", "=" * 72,
+                 "  Model: CCC", "  Method: Closed-form constant correlation",
+                 f"  Obs: {self.T}  Series: {self.N}",
+                 f"  Time: {self.time_elapsed:.4f}s",
+                 f"  Log-lik: {self.log_likelihood:.4f}  AIC: {self.aic:.4f}  BIC: {self.bic:.4f}  "
+                 f"HQIC: {self.hqic:.4f}",
+                 f"  Marginals stored: {'Yes' if self.univariate_results is not None else 'No'}",
+                 "-" * 72, f"  Average pairwise correlation: {self.average_correlation:.6f}"]
+        lines += self._warning_lines()
         lines.append("=" * 72)
         return Summary("\n".join(lines))
 
 
-@dataclass
+@dataclass(repr=False)
 class DCCResult(_CorrelationResultMixin):
     """Result of a DCC estimation. `params`, the standard errors and the
     covariance matrices are indexed by the correlation model's parameter names
-    (a[1], b[1] and, for the Student-t copula, eta)."""
+    (a[1], b[1] and, for the Student-t copula, eta); `fit_info` records the
+    optimizer phases, the starts and the inference status as for univariate fits."""
 
     theta: NDArray[np.float64]
-    nll: float
+    log_likelihood: float
     p: int
     q: int
     T: int
     N: int
     Qbar: NDArray[np.float64]
-    converged: bool
-    nit: int
+    success: bool
+    n_iter: int
     time_elapsed: float
-    warm_started: bool = False
-    maxiter: int = 500
+    fit_info: FitMetadata = field(default_factory=FitMetadata)
     distribution: str = "gaussian"
     _hessian: Optional[NDArray[np.float64]] = field(default=None, repr=False)
     _opg: Optional[NDArray[np.float64]] = field(default=None, repr=False)
     _cov_matrix: Optional[NDArray[np.float64]] = field(default=None, repr=False)
     _cov_robust: Optional[NDArray[np.float64]] = field(default=None, repr=False)
-    success: bool = False
-    inference: str = ""
-    kkt_residual: float = float("nan")
-    warnings: tuple[str, ...] = ()
-    phases: tuple[str, ...] = ()
-    path: tuple[str, ...] = ()     # the phases of the start that produced the estimate
-    starts: tuple[dict, ...] = ()  # each starting point: theta, candidate, finished, log_likelihood, success, selected
     univariate_results: Optional[List["EstimationResult"]] = None
     _eps: Optional[NDArray[np.float64]] = field(default=None, repr=False)
     _marginals: Optional[List[api.InnovationDensity]] = field(default=None, repr=False)
@@ -656,34 +781,8 @@ class DCCResult(_CorrelationResultMixin):
     _Rt_cache: Optional[NDArray[np.float64]] = field(default=None, repr=False)
 
     @property
-    def K(self) -> int:
-        return int(self.theta.size)
-
-    @property
-    def log_likelihood(self) -> float:
-        return -self.nll * self.T
-
-    @property
-    def aic(self) -> float:
-        return api.information_criteria(self.log_likelihood, self.K, self.T)[0]
-
-    @property
-    def bic(self) -> float:
-        return api.information_criteria(self.log_likelihood, self.K, self.T)[1]
-
-    @property
     def param_names(self) -> tuple[str, ...]:
         return tuple(correlation_model(self.p, self.q, self.distribution).parameter_names)
-
-    def _names(self) -> pd.Index:
-        return pd.Index(self.param_names, name="parameter")
-
-    def _matrix(self, values: Optional[NDArray[np.float64]]) -> Optional[pd.DataFrame]:
-        return None if values is None else pd.DataFrame(values, index=self._names(), columns=self._names())
-
-    @property
-    def params(self) -> pd.Series:
-        return pd.Series(self.theta, index=self._names(), name="params")
 
     @property
     def persistence(self) -> float:
@@ -697,80 +796,38 @@ class DCCResult(_CorrelationResultMixin):
         law = model.innovation_density(theta)
         return {**law.named, **law.derived}
 
-    @property
-    def hessian(self) -> Optional[pd.DataFrame]:
-        """Hessian of the correlation stage's negative log-likelihood."""
-        return self._matrix(self._hessian)
-
-    @property
-    def opg(self) -> Optional[pd.DataFrame]:
-        return self._matrix(self._opg)
-
-    @property
-    def cov_matrix(self) -> Optional[pd.DataFrame]:
-        return self._matrix(self._cov_matrix)
-
-    @property
-    def cov_robust(self) -> Optional[pd.DataFrame]:
-        return self._matrix(self._cov_robust)
-
-    def _errors(self, covariance: Optional[NDArray[np.float64]]) -> NDArray[np.float64]:
-        return np.sqrt(np.diag(covariance)) if covariance is not None else np.full(self.K, np.nan)
-
-    @property
-    def std_errors(self) -> pd.Series:
-        """Standard errors of the correlation stage (NaN where its inference is not available)."""
-        return pd.Series(self._errors(self._cov_matrix), index=self._names(), name="std_errors")
-
-    @property
-    def std_errors_robust(self) -> pd.Series:
-        return pd.Series(self._errors(self._cov_robust), index=self._names(), name="std_errors_robust")
-
     def _correlation(self) -> tuple["api.CorrelationModel", NDArray[np.float64]]:
         return correlation_model(self.p, self.q, self.distribution), np.ascontiguousarray(self.theta)
 
     def _copula_eta(self) -> Optional[float]:
         return self.shapes.get("eta")
 
-    def summary(self) -> Summary:
+    def summary(self, robust: bool = False) -> Summary:
+        """The estimation report; robust=True takes the t-statistics from the sandwich standard errors."""
         model, theta = self._correlation()
-        names = model.parameter_names
-        se = self._errors(self._cov_matrix)
-        se_r = self._errors(self._cov_robust)
-
-        lines = []
-        lines.append("=" * 72)
-        lines.append(f"{'DCC(' + str(self.p) + ',' + str(self.q) + ') Estimation Results':^72}")
-        lines.append("=" * 72)
-        lines.append(f"  Model: DCC({self.p},{self.q})")
+        se = self._errors()
+        se_r = self._errors(robust=True)
+        tests = self._coefficient_tests(robust)
         method = "Student-t copula correlation MLE" if self.distribution == "studentt" else "Gaussian correlation MLE"
-        lines.append(f"  Method: {method}")
-        lines.append(
-            f"  Obs: {self.T}  Series: {self.N}  "
-            f"Success: {self.success}"
-        )
-        lines.append(f"  Time: {self.time_elapsed:.4f}s  Iterations: {self.nit}")
-        lines.append(
-            f"  Log-lik: {self.log_likelihood:.4f}  "
-            f"AIC: {self.aic:.4f}  BIC: {self.bic:.4f}"
-        )
-        lines.append(f"  Marginals stored: {'Yes' if self.univariate_results is not None else 'No'}")
-        lines.append("-" * 72)
-        lines.append(f"{'Param':<8} {'Estimate':>10} {'MLE SE':>10} {'Rob SE':>10} {'t-stat':>10}")
-        lines.append("-" * 72)
-        for i, name in enumerate(names):
-            t_stat = api.coefficient_test(float(self.theta[i]), float(se[i]), self.T-self.K)["statistic"] if se[i] > 0 else np.nan
-            lines.append(
-                f"{name:<8} {self.theta[i]:>10.6f} {se[i]:>10.6f} "
-                f"{se_r[i]:>10.6f} {t_stat:>10.2f}"
-            )
+        lines = ["=" * 72, f"{'DCC(' + str(self.p) + ',' + str(self.q) + ') Estimation Results':^72}", "=" * 72,
+                 f"  Model: DCC({self.p},{self.q})", f"  Method: {method}",
+                 f"  Obs: {self.T}  Series: {self.N}  Success: {self.success}",
+                 f"  Time: {self.time_elapsed:.4f}s  Iterations: {self.n_iter}",
+                 f"  Log-lik: {self.log_likelihood:.4f}  AIC: {self.aic:.4f}  BIC: {self.bic:.4f}  "
+                 f"HQIC: {self.hqic:.4f}",
+                 f"  Marginals stored: {'Yes' if self.univariate_results is not None else 'No'}",
+                 "-" * 72, f"{'Param':<8} {'Estimate':>10} {'MLE SE':>10} {'Rob SE':>10} {'t-stat':>10}", "-" * 72]
+        nan = np.full(self.K, np.nan)
+        for i, name in enumerate(model.parameter_names):
+            t_stat = np.nan if tests is None else tests[i]["statistic"]
+            lines.append(f"{name:<8} {self.theta[i]:>10.6f} {(nan if se is None else se)[i]:>10.6f} "
+                         f"{(nan if se_r is None else se_r)[i]:>10.6f} {t_stat:>10.2f}")
         for name, value in model.innovation_density(theta).derived.items():
             lines.append(f"  {name}: {value:.6g}")
-        lines.append(f"\n  Persistence: {self.persistence:.6f}  Inference: {self.inference}")
+        lines.append(f"\n  Persistence: {self.persistence:.6f}  Inference: {self.fit_info.inference_status}")
+        lines += self._warning_lines()
         lines.append("=" * 72)
         return Summary("\n".join(lines))
-
-
 
 
 def _residual_input(eps: Any) -> NDArray[np.float64]:
@@ -787,13 +844,10 @@ class CCC:
     def signature(self) -> str:
         return "CCC"
 
-    @property
-    def n_params(self) -> int:
-        return 0
-
     def fit(
         self,
         returns: Any,
+        *,
         univariate_spec: Optional["CompositeSpec"] = None,
         univariate_results: Optional[List["EstimationResult"]] = None,
         univariate_initial_results: Any = None,
@@ -814,7 +868,7 @@ class CCC:
         return result
 
     def fit_from_residuals(
-        self, eps: NDArray[np.float64], Qbar: Optional[NDArray[np.float64]] = None,
+        self, eps: NDArray[np.float64], *, Qbar: Optional[NDArray[np.float64]] = None,
         marginals: Optional[Sequence[api.InnovationDensity]] = None,
     ) -> CCCResult:
         """Fit constant Gaussian copula correlation; omitted marginals are Normal."""
@@ -826,11 +880,10 @@ class CCC:
         out = jet.theta(np.zeros(2), api.VALUE)
         if out["status"] != "ok":
             raise ValueError(f"The constant correlation likelihood is not available ({out['status']}).")
-        qbar = np.asarray(jet.target(np.zeros(2)))
         return CCCResult(
-            nll=float(out["value"]) / t_count, T=t_count,
-            N=n_series, Qbar=qbar, converged=True, nit=0, time_elapsed=time.perf_counter() - started, _eps=eps,
-            _marginals=_densities(marginals),
+            log_likelihood=-float(out["value"]), T=t_count, N=n_series, Qbar=np.asarray(jet.target(np.zeros(2))),
+            time_elapsed=time.perf_counter() - started, fit_info=FitMetadata(likelihood_n_obs=t_count),
+            _eps=eps, _marginals=_densities(marginals),
         )
 
     def __repr__(self) -> str:
@@ -867,64 +920,85 @@ class DCC:
         suffix = "" if self.distribution == "gaussian" else "+StudentT"
         return f"DCC({self.p},{self.q}){suffix}"
 
-    @property
-    def n_params(self) -> int:
-        return self.p + self.q + (1 if self.distribution == "studentt" else 0)
-
     def fit(
         self,
         returns: Any,
+        *,
         univariate_spec: Optional["CompositeSpec"] = None,
         univariate_results: Optional[List["EstimationResult"]] = None,
         univariate_initial_results: Any = None,
         univariate_fit_kwargs: Optional[Dict[str, Any]] = None,
         n_jobs: Optional[int] = None,
         marginal_timeout: Optional[float] = None,
-        **kwargs: Any,
+        initial_params: Any = None,
+        starts: Any = "auto",
+        maxiter: int = 1000,
+        accuracy: float = 1e-10,
     ) -> DCCResult:
+        """Fit the marginals (or take `univariate_results`), then the correlation
+        model on their standardized residuals; the correlation options are those
+        of fit_from_residuals."""
         returns_np, index, columns = _extract_multivariate_input(returns)
         std_resid, marginals = _prepare_univariate_results(
             returns_np, univariate_spec, univariate_results, returns_source=returns,
             initial_results=univariate_initial_results, n_jobs=n_jobs, timeout=marginal_timeout,
             fit_kwargs=univariate_fit_kwargs,
         )
-        result = self.fit_from_residuals(std_resid, marginals=[_marginal_density(m) for m in marginals], **kwargs)
+        result = self.fit_from_residuals(std_resid, marginals=[_marginal_density(m) for m in marginals],
+                                         initial_params=initial_params, starts=starts, maxiter=maxiter,
+                                         accuracy=accuracy)
         result.univariate_results = marginals
         result._index = None if index is None else index[-result.T:]
         result._columns = columns
         return result
 
+    def _point(self, model: "api.CorrelationModel", value: Any) -> NDArray[np.float64]:
+        """A starting point from an array, a mapping by parameter name or a result of this model."""
+        names = list(model.parameter_names)
+        if isinstance(value, DCCResult):
+            if (value.p, value.q, value.distribution) != (self.p, self.q, self.distribution):
+                raise ValueError(f"The result is for {value!r}; this model is {self.signature}.")
+            value = value.theta
+        if isinstance(value, pd.Series):
+            value = value.to_dict()
+        if isinstance(value, Mapping):
+            unknown = [str(k) for k in value if k not in names]
+            missing = [n for n in names if n not in value]
+            if unknown or missing:
+                raise ValueError(f"Expected the parameters {', '.join(names)}"
+                                 + (f"; missing {', '.join(missing)}" if missing else "")
+                                 + (f"; unknown {', '.join(unknown)}" if unknown else ""))
+            value = [value[n] for n in names]
+        theta = np.asarray(value, dtype=np.float64).ravel()
+        if theta.size != len(names):
+            raise ValueError(f"Expected {len(names)} parameters ({', '.join(names)}), received {theta.size}.")
+        return theta
+
     def fit_from_residuals(
         self,
         eps: NDArray[np.float64],
+        *,
         Qbar: Optional[NDArray[np.float64]] = None,
-        theta0: Optional[NDArray[np.float64]] = None,
-        initial_result: Optional[DCCResult] = None,
-        maxiter: Optional[int] = None,
-        accuracy: float = 1e-10,
         marginals: Optional[Sequence[api.InnovationDensity]] = None,
+        initial_params: Any = None,
         starts: Any = "auto",
+        maxiter: int = 1000,
+        accuracy: float = 1e-10,
     ) -> DCCResult:
         """Fit a copula on residuals, targeting its scores; omitted marginals are Normal.
-        `starts` is as for univariate fits; theta0 and initial_result are a single explicit start."""
+        `starts` and `initial_params` are as for univariate fits; `initial_params`
+        is an array, a mapping by parameter name or a DCC result of this model."""
         eps = _residual_input(eps)
-        if theta0 is not None and initial_result is not None:
-            raise ValueError("Pass either theta0 or initial_result, not both.")
-        if initial_result is not None:
-            if (initial_result.p, initial_result.q, initial_result.distribution) != (self.p, self.q, self.distribution):
-                raise ValueError(f"Warm-start result is for {initial_result.distribution} "
-                                 f"DCC({initial_result.p},{initial_result.q}); this fit is {self.signature}.")
-            theta0 = initial_result.theta
         p, q, t_count = self.p, self.q, eps.shape[0]
-        maxiter = 500 if maxiter is None else int(maxiter)
         model = correlation_model(p, q, self.distribution)
         options = api.FitOptions()
-        options.maximum_iterations = maxiter
+        options.maximum_iterations = int(maxiter)
         options.accuracy = float(accuracy)
-        if theta0 is not None:
-            options.start = [float(v) for v in np.asarray(theta0, dtype=np.float64).ravel()]
-        from ._fit import selected_path, set_starts
-        set_starts(options, starts, model, explicit=theta0 is not None)
+        if initial_params is not None:
+            options.start = [float(v) for v in self._point(model, initial_params)]
+        from ._fit import optimizer_record, set_starts
+        set_starts(options, starts, model, explicit=initial_params is not None,
+                   point=lambda value: self._point(model, value))
         target = None if Qbar is None else np.ascontiguousarray(Qbar, dtype=np.float64)
         started = time.perf_counter()
         r = api.fit_correlation(model, eps, options, target, _densities(marginals))
@@ -934,33 +1008,28 @@ class DCC:
             raise FitError(failure_message(r.warnings))
         theta = np.array(r.theta)
         jet = api.CorrelationJet(model, eps, target, _densities(marginals))
+
+        def matrix(values: Any) -> Optional[NDArray[np.float64]]:
+            return np.array(values) if values.size else None
+
         return DCCResult(
             theta=theta,
-            nll=-r.log_likelihood / t_count,
+            log_likelihood=float(r.log_likelihood),
             p=p,
             q=q,
             T=t_count,
             N=eps.shape[1],
             Qbar=np.asarray(jet.target(theta)),
-            converged=r.termination == api.Termination.converged,
-            nit=sum(phase.iterations for phase in r.phases),
-            time_elapsed=elapsed,
-            warm_started=theta0 is not None,
-            maxiter=maxiter,
-            distribution=self.distribution,
-            _hessian=np.array(r.hessian) if r.hessian.size else None,
-            _opg=np.array(r.opg) if r.opg.size else None,
-            _cov_matrix=np.array(r.covariance) if r.covariance.size else None,
-            _cov_robust=np.array(r.robust_covariance) if r.robust_covariance.size else None,
             success=bool(r.success),
-            inference=r.inference.name,
-            kkt_residual=float(r.kkt_residual),
-            warnings=tuple(r.warnings),
-            phases=tuple(phase.name for phase in r.phases),
-            path=tuple(selected_path(r)),
-            starts=tuple(dict(theta=np.array(s.theta), candidate=s.candidate, finished=s.finished,
-                              log_likelihood=s.log_likelihood, success=s.success, selected=s.selected)
-                         for s in r.starts),
+            n_iter=sum(phase.iterations for phase in r.phases),
+            time_elapsed=elapsed,
+            fit_info=FitMetadata(**optimizer_record(r, maxiter=int(maxiter), warm_started=initial_params is not None),
+                                 warnings=tuple(r.warnings)),
+            distribution=self.distribution,
+            _hessian=matrix(r.hessian),
+            _opg=matrix(r.opg),
+            _cov_matrix=matrix(r.covariance),
+            _cov_robust=matrix(r.robust_covariance),
             _eps=eps,
             _marginals=_densities(marginals),
         )
@@ -977,9 +1046,10 @@ class DCC:
         univariate_fit_kwargs: Optional[Dict[str, Any]] = None,
         n_jobs: Optional[int] = None,
         marginal_timeout: Optional[float] = None,
-        maxiter: Optional[int] = None,
+        maxiter: int = 1000,
     ) -> RollingDCCResult:
-        """Fit rolling DCC windows using prior marginal and DCC estimates."""
+        """Fit rolling DCC windows; each window's marginal and correlation fits
+        start from the previous window's estimates (`initial_result` for the first)."""
         returns_np, index, _ = _extract_multivariate_input(returns)
         if not isinstance(window, int) or window <= 0:
             raise ValueError("window must be a positive integer.")
@@ -1009,7 +1079,7 @@ class DCC:
                 univariate_fit_kwargs=kwargs,
                 n_jobs=n_jobs,
                 marginal_timeout=marginal_timeout,
-                initial_result=previous,
+                initial_params=previous,
                 maxiter=maxiter,
             )
             windows.append(

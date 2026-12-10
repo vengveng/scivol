@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from abc import abstractmethod
+from collections.abc import Mapping
 from typing import Any, Optional, Union, Tuple, List, TYPE_CHECKING
 import numpy as np
 
@@ -15,25 +16,49 @@ class FitsMixin:
     @abstractmethod
     def spec(self) -> CompositeSpec: ...
 
-    def fit(self, data: Any, *, x: Any = None, hold_back: int = 0,
-            scale: Optional[float] = None, method: str = "mle",
-            n_jobs: Optional[int] = None, show_progress: Optional[bool] = None,
-            **options: Any):
-        """Fit one series, or fit each input column on separate native instances."""
+    def fit(self, data: Any, *, x: Any = None, method: str = "mle", coordinates: str = "automatic",
+            starts: Any = "auto", initial_params: Any = None, maxiter: int = 1000, accuracy: float = 1e-10,
+            hold_back: int = 0, scale: Optional[float] = None, boundary: str = "withhold",
+            fixed: Optional[Mapping[str, float]] = None, n_jobs: Optional[int] = None,
+            show_progress: Optional[bool] = None) -> Any:
+        """Fit one series; a multi-column input fits each column (fit_many) and
+        returns a dict of results by column.
+
+        Parameters
+        ----------
+        x : regressors, one row per observation: one block, or {"mean": X, "volatility": Z}.
+        method : "mle" or "qmle" (Gaussian quasi-maximum likelihood, sandwich covariance).
+        coordinates : "automatic", "z" or "theta", the formulation the optimizer works in.
+        starts : "auto", a number of the model's candidate starts, or a list of starting
+            points (arrays, mappings by parameter name or results).
+        initial_params : a single starting point: an array, a mapping by parameter name,
+            or a result of the same model.
+        maxiter : iteration budget of each start.
+        accuracy : solver accuracy; also sets the tolerance of the first-order check.
+        hold_back : initial observations used only as lags, not scored.
+        scale : a multiplier applied to the data before fitting, such as 100.
+        boundary : standard errors where bounds bind: "withhold" or "restricted".
+        fixed : parameters held at given values, by name.
+        n_jobs, show_progress : threads and a progress bar for a multi-column input.
+        """
         from ._fit import fit_spec
         from ._validation import small_sample_warning, validate_spec
+        options = dict(x=x, method=method, coordinates=coordinates, starts=starts, initial_params=initial_params,
+                       maxiter=maxiter, accuracy=accuracy, hold_back=hold_back, scale=scale, boundary=boundary,
+                       fixed=fixed)
         index, name, values, columns = self._extract_pandas_info(data, x)
         if columns is not None:
             if show_progress is None:
                 from ._settings import settings
                 show_progress = settings.show_progress
-            return dict(self.fit_many(data, x=x, hold_back=hold_back, scale=scale,
-                                      method=method, n_jobs=n_jobs,
-                                      show_progress=bool(show_progress),
+            if initial_params is not None:
+                raise ValueError("initial_params is one series' start; fit_many(initial_results=...) "
+                                 "takes one per series")
+            del options["initial_params"]
+            return dict(self.fit_many(data, n_jobs=n_jobs, show_progress=bool(show_progress),
                                       on_error="raise", **options))
         spec = validate_spec(self.spec)
-        result = fit_spec(spec, values, x=x, hold_back=hold_back, scale=scale,
-                          method=method, index=index, name=name, **options)
+        result = fit_spec(spec, values, index=index, name=name, **options)
         warning = small_sample_warning(result.n_estimated, len(result.data))
         if warning:
             result.fit_info.add_warning(warning)
@@ -122,7 +147,7 @@ class FitsMixin:
 
         return RollingFitResult(tuple(windows))
 
-    def loglikelihood(
+    def log_likelihood(
         self,
         data: Any,
         params: Any,
@@ -132,10 +157,10 @@ class FitsMixin:
         scale: Optional[float] = None,
     ) -> float:
         """Evaluate the log-likelihood at fixed parameters without fitting."""
-        from ._evaluation import loglikelihood
+        from ._evaluation import log_likelihood
 
         _, _, data_np, _ = self._extract_pandas_info(data, x)
-        return loglikelihood(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale)
+        return log_likelihood(self.spec, data_np, params, x=x, hold_back=hold_back, scale=scale)
 
     def score(
         self,

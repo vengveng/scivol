@@ -60,6 +60,7 @@ class CompositeSpec(FitsMixin):
         return any(c.role == role for c in self.components)
 
     def __str__(self): return self._sig
+    def __repr__(self): return self._sig
     def __hash__(self): return hash(self._sig)
     def __eq__(self, other):
         if isinstance(other, Component):

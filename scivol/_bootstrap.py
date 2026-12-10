@@ -11,12 +11,12 @@ does not reproduce (Andrews, 2000); m must grow more slowly than n.
 
 from __future__ import annotations
 
-import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Optional
 
 import numpy as np
+import pandas as pd
 from numpy.typing import NDArray
 
 from . import _scivolapi as api
@@ -52,12 +52,17 @@ class BootstrapResult:
         return np.sqrt(self.m) * (self.draws - self.estimate)
 
     @property
-    def std_errors(self) -> NDArray[np.float64]:
-        """The standard deviation of the bootstrap law, scaled to the sample size n."""
-        return np.std(self._roots, axis=0, ddof=1) / np.sqrt(self.n)
+    def _names(self) -> pd.Index:
+        return pd.Index(self.param_names, name="parameter")
 
-    def intervals(self, level: float = 0.95) -> NDArray[np.float64]:
-        """Basic bootstrap intervals (rows: parameters; columns: lower, upper):
+    @property
+    def std_errors(self) -> pd.Series:
+        """The standard deviation of the bootstrap law, scaled to the sample size n, by parameter name."""
+        return pd.Series(np.std(self._roots, axis=0, ddof=1) / np.sqrt(self.n), index=self._names,
+                         name="std_errors")
+
+    def intervals(self, level: float = 0.95) -> pd.DataFrame:
+        """Basic bootstrap intervals (rows: parameter names; columns: lower, upper):
         theta_hat - q(1 - a/2) / sqrt(n) to theta_hat - q(a/2) / sqrt(n), with q
         the quantiles of sqrt(m) (theta* - theta_hat), cut at the parameter's
         bounds. Their coverage holds at each parameter point, including one on
@@ -70,12 +75,16 @@ class BootstrapResult:
         high = self.estimate - q[0] / np.sqrt(self.n)
         low = np.where(np.isnan(self.lower), low, np.maximum(low, self.lower))
         high = np.where(np.isnan(self.upper), high, np.minimum(high, self.upper))
-        return np.column_stack([low, high])
+        return pd.DataFrame({"lower": low, "upper": high}, index=self._names)
 
     def to_dict(self) -> dict[str, Any]:
         return {"param_names": list(self.param_names), "estimate": self.estimate.copy(), "draws": self.draws.copy(),
                 "m": self.m, "n": self.n, "replications": self.replications, "failures": self.failures,
-                "std_errors": self.std_errors}
+                "std_errors": self.std_errors.to_numpy()}
+
+    def __repr__(self) -> str:
+        return (f"BootstrapResult(m={self.m}, n={self.n}, {len(self.draws)} of {self.replications} "
+                f"refits succeeded)")
 
 
 # Bickel and Sakov's (2008) rule: the bootstrap laws on m_j = n q^j, from the
@@ -141,8 +150,9 @@ def bootstrap(result: "EstimationResult", replications: int = 499, *, m: Optiona
                 estimates.append(None)
         return estimates
 
-    workers = min(4, os.cpu_count() or 1) if n_jobs in (None, -1) else int(n_jobs)
-    with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+    from ._validation import workers
+
+    with ThreadPoolExecutor(max_workers=workers(n_jobs)) as pool:
         outcomes = list(pool.map(replicate, seeds))
     laws = [np.array([o[j] for o in outcomes if o[j] is not None]).reshape(-1, theta.size) for j in range(len(sizes))]
     chosen = 0

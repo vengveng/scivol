@@ -263,7 +263,7 @@ def test_result_diagnostics_cover_residuals_and_pits():
     assert tests.residual_ljung_box.df == 7  # lags less the AR parameter
     assert tests.pit_ljung_box[1].df == 8
     assert tests.dgt.df == 39 and tests.sign_bias.df == 3
-    assert len(tests.pit) == len(y)-1 and len(tests.to_frame()) == 10
+    assert len(tests.pit) == len(y)-1 and len(tests.table()) == 10
     np.testing.assert_allclose(tests.pit, result.pit, rtol=1e-12)
     assert 'not calibrated' in tests.pit_calibration
     assert 'Li-Mak(8)' in str(tests)

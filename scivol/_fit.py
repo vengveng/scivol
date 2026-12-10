@@ -147,8 +147,10 @@ def selected_path(native_result: api.FitResult) -> list[str]:
     return [n[len(label):] for n in names if n.startswith(label)]
 
 
-def set_starts(options: api.FitOptions, starts: Any, model: Any, explicit: bool = False) -> None:
-    """Apply a `starts` choice to native fit options (see fit_spec)."""
+def set_starts(options: api.FitOptions, starts: Any, model: Any, explicit: bool = False,
+               point: Any = None) -> None:
+    """Apply a `starts` choice to native fit options (see fit_spec); `point`
+    reads one starting point (an array, a mapping by name or a result)."""
     if isinstance(starts, str):
         if starts != "auto":
             raise ValueError("starts must be 'auto', a positive number of starts, or a list of parameter vectors")
@@ -160,13 +162,11 @@ def set_starts(options: api.FitOptions, starts: Any, model: Any, explicit: bool 
             raise ValueError("the number of starts must be at least 1")
         options.start_count = int(starts)
         return
-    points = [np.asarray(getattr(s, "params", s), dtype=np.float64).ravel() for s in starts]
+    if isinstance(starts, Mapping) or hasattr(starts, "spec"):
+        raise TypeError("starts takes a list of starting points; pass one point as initial_params")
+    points = [point(s) for s in starts]
     if not points:
-        raise ValueError("starts needs at least one parameter vector")
-    for p in points:
-        if p.size != model.dimension:
-            raise ValueError(f"each start needs {model.dimension} values ({', '.join(model.parameter_names)}), "
-                             f"received {p.size}.")
+        raise ValueError("starts needs at least one starting point")
     options.starts = [[float(v) for v in p] for p in points]
 
 
@@ -181,7 +181,7 @@ def fit_spec(
     coordinates: str = "automatic",
     maxiter: int = 1000,
     accuracy: float = 1e-10,
-    initial_params: Optional[NDArray[np.float64]] = None,
+    initial_params: Any = None,
     starts: Any = "auto",
     boundary: str = "withhold",
     fixed: Any = None,
@@ -241,16 +241,14 @@ def fit_spec(
     held = fixed_values(model, fixed)
     if held:
         options.fixed = [held.get(name, np.nan) for name in model.parameter_names]
+    from ._evaluation import parameters
+
+    def point(value: Any) -> NDArray[np.float64]:
+        return parameters(spec, model, value)
+
     if initial_params is not None:  # parameters, or a previous result to warm start from
-        source = getattr(initial_params, "spec", None)
-        if source is not None and str(source) != str(spec):
-            raise ValueError(f"Warm-start result is for {source}; this fit is {spec}.")
-        start = np.asarray(getattr(initial_params, "params", initial_params), dtype=np.float64).ravel()
-        if start.size != model.dimension:
-            raise ValueError(f"initial_params needs {model.dimension} values ({', '.join(model.parameter_names)}), "
-                             f"received {start.size}.")
-        options.start = [float(v) for v in start]
-    set_starts(options, starts, model, explicit=initial_params is not None)
+        options.start = [float(v) for v in point(initial_params)]
+    set_starts(options, starts, model, explicit=initial_params is not None, point=point)
 
     started = time.perf_counter()
     native_result = api.fit(model, y, options, x_arr)
@@ -323,6 +321,33 @@ def _with_hints(native_result: api.FitResult) -> list[str]:
     return out
 
 
+def optimizer_record(native_result: api.FitResult, *, maxiter: int, warm_started: bool) -> dict[str, Any]:
+    """The fit_info fields every native fit reports: what the optimizer ran and how the estimate qualified."""
+    phases = tuple(native_result.phases)
+    return dict(
+        solver="+".join(selected_path(native_result)),
+        optimization_space="+".join(name.removeprefix("probe ").split(":")[0] for name in selected_path(native_result)),
+        optimizer_phases=tuple(phase.name for phase in phases),
+        optimizer_terminated=native_result.termination == api.Termination.converged,
+        stationarity_status="stationary" if native_result.stationary else "not_stationary",
+        inference_status=native_result.inference.name,
+        kink_point=bool(native_result.kink_point),
+        excluded_boundary=tuple(native_result.excluded_boundary),
+        binding=tuple(native_result.binding),
+        starts=tuple(dict(theta=np.array(s.theta), candidate=s.candidate, finished=s.finished,
+                          log_likelihood=s.log_likelihood, success=s.success, selected=s.selected)
+                     for s in native_result.starts),
+        kkt_residual=float(native_result.kkt_residual),
+        kkt_tolerance=float(native_result.kkt_tolerance),
+        function_evaluations=sum(phase.value_requests + phase.gradient_requests for phase in phases),
+        gradient_evaluations=sum(phase.gradient_requests for phase in phases),
+        hessian_evaluations=sum(phase.hessian_requests for phase in phases),
+        maxiter=int(maxiter),
+        warm_started=warm_started,
+        likelihood_n_obs=int(native_result.scored),
+    )
+
+
 def present_fit(spec, sample: PreparedSample, native_result: api.FitResult, *,
                 maxiter: int, warm_started: bool, elapsed: float,
                 index=None, name=None) -> EstimationResult:
@@ -347,28 +372,9 @@ def present_fit(spec, sample: PreparedSample, native_result: api.FitResult, *,
         njev=sum(phase.gradient_requests for phase in phases),
     )
     fit_info = FitMetadata(
-        solver="+".join(selected_path(native_result)),
-        optimization_space="+".join(name.removeprefix("probe ").split(":")[0] for name in selected_path(native_result)),
-        optimizer_phases=tuple(phase.name for phase in phases),
-        optimizer_terminated=native_result.termination == api.Termination.converged,
-        stationarity_status="stationary" if native_result.stationary else "not_stationary",
-        inference_status=native_result.inference.name,
-        kink_point=bool(native_result.kink_point),
+        **optimizer_record(native_result, maxiter=maxiter, warm_started=warm_started),
         active_kink_rows=tuple(skip+row for row in native_result.active_kink_rows),
-        excluded_boundary=tuple(native_result.excluded_boundary),
-        binding=tuple(native_result.binding),
-        starts=tuple(dict(theta=np.array(s.theta), candidate=s.candidate, finished=s.finished,
-                          log_likelihood=s.log_likelihood, success=s.success, selected=s.selected)
-                     for s in native_result.starts),
-        kkt_residual=float(native_result.kkt_residual),
-        kkt_tolerance=float(native_result.kkt_tolerance),
-        function_evaluations=optimization.nfev,
-        gradient_evaluations=optimization.njev,
-        hessian_evaluations=sum(phase.hessian_requests for phase in phases),
-        maxiter=int(maxiter),
-        warm_started=warm_started,
         internal_data_scale=float(native_result.data_scale),
-        likelihood_n_obs=int(native_result.scored),
         requested_hold_back=held,
         effective_hold_back=skip + native.mean.conditioning,  # rows before the first scored row
         original_n_obs=original_n_obs,

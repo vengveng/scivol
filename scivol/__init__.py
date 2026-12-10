@@ -35,10 +35,15 @@ from .dcc import (
     CCCResult,
     DCC,
     DCCResult,
+    MultivariateForecastResult,
     MultivariateScenarioResult,
+    MultivariateSimulationResult,
     RollingDCCResult,
     RollingDCCWindow,
 )
+from .result import EstimationResult, FitMetadata, FixedResult
+from ._evaluation import FilteredState, ForecastResult, SimulationResult
+from ._bootstrap import BootstrapResult
 from .batch import BatchFitFailure, BatchFitResult, FitTimeoutError, RollingFitResult, RollingFitWindow
 from ._fit import FitError
 from ._distribution import Distribution
@@ -50,6 +55,7 @@ __all__: list[str] = [
     "APARCH",
     "BatchFitFailure",
     "BatchFitResult",
+    "BootstrapResult",
     "Component",
     "Distribution",
     "CompositeSpec",
@@ -58,7 +64,12 @@ __all__: list[str] = [
     "DCC",
     "DCCResult",
     "EGARCH",
+    "EstimationResult",
+    "FilteredState",
     "FitError",
+    "FitMetadata",
+    "FixedResult",
+    "ForecastResult",
     "GED",
     "GARCH",
     "GJRGARCH",
@@ -66,7 +77,9 @@ __all__: list[str] = [
     "HAR",
     "Hyperbolic",
     "FitTimeoutError",
+    "MultivariateForecastResult",
     "MultivariateScenarioResult",
+    "MultivariateSimulationResult",
     "Normal",
     "NormalInverseGaussian",
     "Role",
@@ -75,6 +88,7 @@ __all__: list[str] = [
     "RollingDCCResult",
     "RollingDCCWindow",
     "settings",
+    "SimulationResult",
     "SkewT",
     "stats",
     "StudentT",

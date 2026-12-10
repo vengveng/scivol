@@ -456,7 +456,7 @@ class Diagnostics:
     under the fitted density: `dgt`, `pit_ljung_box` (keys 1 to 4, the moments
     (u - 1/2)^r), `pit_normal_ljung_box` and `berkowitz`. The PIT tests use a
     fixed-parameter reference, which in-sample estimation does not calibrate.
-    `print(diagnostics)` shows the report; `to_frame()` gives one row per test.
+    `print(diagnostics)` shows the report; `table()` gives one row per test.
     """
 
     def __init__(self, values: Mapping[str, Any], distribution: str, index: Any = None) -> None:
@@ -483,7 +483,7 @@ class Diagnostics:
         return [self.residual_ljung_box, self.li_mak, self.sign_bias, self.dgt,
                 *self.pit_ljung_box.values(), self.pit_normal_ljung_box, self.berkowitz]
 
-    def to_frame(self) -> pd.DataFrame:
+    def table(self) -> pd.DataFrame:
         """One row per test: statistic, df, p-value and status."""
         return pd.DataFrame([{"test": t.name, "statistic": t.statistic, "df": t.df, "p_value": t.p_value,
                               "status": t.status} for t in self.tests()]).set_index("test")

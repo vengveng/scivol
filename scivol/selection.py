@@ -4,11 +4,11 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from itertools import product
-import os
 import time
 from typing import Any
 
 import numpy as np
+import pandas as pd
 from numpy.typing import NDArray
 
 from . import _scivolapi as api
@@ -16,7 +16,7 @@ from ._summary import Summary
 from ._fit import (_COORDINATES, PreparedSample, fit_record, native_spec, present_fit,
                    spec_from_native)
 from ._regressors import LAYERS, PREFIX, Regressors, Routed, block, check_aligned, layers
-from ._validation import validate_data, validate_hold_back
+from ._validation import validate_data, validate_hold_back, workers as resolve_workers
 from .components import ARMA, APARCH, EGARCH, GJRGARCH, Normal, SkewT
 from .result import EstimationResult
 from .roles import Role
@@ -164,6 +164,10 @@ class SelectionResult:
             return rows
         return pd.DataFrame(rows)
 
+    def __repr__(self) -> str:
+        choice = str(self.selected_model) if self.selected_model is not None else "none"
+        return f"SelectionResult({self.status}, selected={choice}, {len(self.candidates)} candidates)"
+
     def summary(self) -> Summary:
         choice = str(self.selected_model) if self.selected_model is not None else "none"
         widening = ""
@@ -224,10 +228,16 @@ class Search:
             raise ValueError("standalone InformationCriterion requires explicit adequacy=True or adequacy=False")
         if coordinates not in _COORDINATES:
             raise ValueError("coordinates must be 'automatic', 'z' or 'theta'")
-        workers = min(4, os.cpu_count() or 1) if n_jobs in (None, -1) else n_jobs
-        _validate_budget(workers, "n_jobs")
+        workers = resolve_workers(n_jobs)
         check_aligned(y, x)
-        y = np.ascontiguousarray(validate_data(y))
+        index, name = None, None
+        if isinstance(y, pd.DataFrame):
+            if y.shape[1] != 1:
+                raise ValueError("Search.fit selects a model for one series; pass one column")
+            y = y.iloc[:, 0]
+        if isinstance(y, pd.Series):
+            index, name = y.index, y.name
+        y = np.ascontiguousarray(validate_data(np.asarray(y)))
         entries = layers(x)
         has_mean = any(mean is not None for mean in self.mean)
         if None in entries:  # a bare block goes to the mean, or to the variance without mean candidates
@@ -247,10 +257,14 @@ class Search:
         x = x.combined()
         options = dict(method=method, coordinates=coordinates, maxiter=maxiter, accuracy=accuracy, hold_back=hold_back)
         if isinstance(procedure, ConfidenceSet):
-            return self._predict(y, x, procedure, workers, hold_back, options, layers_)
-        engine = _Reduction(self, y, x, reduction, workers, hold_back, options, layers_)
-        result = engine.run()
-        engine.deploy(result)
+            result = self._predict(y, x, procedure, workers, hold_back, options, layers_)
+        else:
+            engine = _Reduction(self, y, x, reduction, workers, hold_back, options, layers_)
+            result = engine.run()
+            engine.deploy(result)
+        if result.selected is not None and index is not None:  # the selected fit keeps the series' index
+            result.selected._index = index[result.selected.fit_info.effective_hold_back or 0:]
+            result.selected._name = name
         return result
 
     def _definitions(self, regressors):

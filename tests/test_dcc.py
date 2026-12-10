@@ -151,7 +151,7 @@ class TestDCCFit:
         eps = dcc_dgp_data["eps"]
         dcc = DCC(1, 1)
         result = dcc.fit_from_residuals(eps)
-        assert result.converged
+        assert result.success and result.fit_info.optimizer_terminated
 
     def test_parameter_recovery(self, dcc_dgp_data):
         eps = dcc_dgp_data["eps"]
@@ -192,12 +192,14 @@ class TestDCCFit:
         eps = dcc_dgp_data["eps"]
         dcc = DCC(1, 1)
         cold = dcc.fit_from_residuals(eps, maxiter=100)
-        warm = dcc.fit_from_residuals(eps, initial_result=cold, maxiter=2)
+        warm = dcc.fit_from_residuals(eps, initial_params=cold, maxiter=2)
+        named = dcc.fit_from_residuals(eps, initial_params=cold.params.to_dict(), maxiter=2)
 
-        assert cold.warm_started is False
-        assert warm.warm_started is True
-        assert warm.maxiter == 2
-        assert warm.nit <= 2
+        assert cold.fit_info.warm_started is False
+        assert warm.fit_info.warm_started is True
+        assert warm.fit_info.maxiter == 2
+        assert warm.n_iter <= 2
+        assert named.theta.tolist() == warm.theta.tolist()
 
     def test_rolling_dcc_reuses_marginal_and_correlation_starts(self, fitted_multivariate_results):
         rolling = DCC(1, 1).fit_rolling(
@@ -211,8 +213,8 @@ class TestDCCFit:
         )
 
         assert len(rolling) == 3
-        assert rolling[0].result.warm_started is False
-        assert all(window.result.warm_started is True for window in rolling[1:])
+        assert rolling[0].result.fit_info.warm_started is False
+        assert all(window.result.fit_info.warm_started is True for window in rolling[1:])
         assert all(
             marginal.fit_info.warm_started is True
             for window in rolling[1:]

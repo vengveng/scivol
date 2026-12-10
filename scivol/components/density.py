@@ -26,9 +26,12 @@ class DensityComponent(Component):
 
     def distribution(self, **shapes: float) -> "Distribution":
         """The standardized distribution at the given shapes, by name, as in
-        `SkewT().distribution(eta=0.15, lam=-0.1)`."""
+        `SkewT().distribution(eta=0.15, lam=-0.1)`. The generalized hyperbolic
+        index `lambda` is a Python keyword, so it is passed as `lambda_`."""
         from .._distribution import Distribution
 
+        if "lambda_" in shapes:
+            shapes["lambda"] = shapes.pop("lambda_")
         return Distribution.of(self.kind, type(self).__name__, shapes)
 
 

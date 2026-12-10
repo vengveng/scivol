@@ -74,7 +74,7 @@ def test_regressors_must_share_the_index_of_the_data(returns):
     assert "x[1]" in spec.fit(y, x=x.to_numpy()).params.index  # a plain array is matched by position
 
     with pytest.raises(ValueError, match="different indexes"):
-        spec.loglikelihood(y, spec.fit(y, x=x).params, x=x.iloc[::-1])
+        spec.log_likelihood(y, spec.fit(y, x=x).params, x=x.iloc[::-1])
 
 
 def test_the_selected_model_is_refitted_with_the_hold_back(returns):

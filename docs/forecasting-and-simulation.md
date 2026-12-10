@@ -118,6 +118,8 @@ simulation = spec.simulate(
 
 The recursion starts at the unconditional mean and variance (for EGARCH the unconditional mean of $\log h_t$, for APARCH the unconditional mean of $\sigma_t^\delta$) and runs `burn` steps before the returned sample, so that the start has little influence. Parameters without a stationary starting point, such as GARCH persistence above one, raise an error. With regressors, `x` must cover `n_obs + burn` rows, and the starting mean uses the average regressor values. A given `seed` makes the draws reproducible.
 
+A fitted result continues its own sample instead: `result.simulate(n_obs, *, seed=None, x=None)` starts from the end of the fitted data, at the estimated parameters, so its first variance is the one-step forecast. With regressors, `x` holds their `n_obs` future rows.
+
 ## Forecasting from given parameters
 
 A fixed result from `spec.fix` forecasts in the same way as a fitted one:

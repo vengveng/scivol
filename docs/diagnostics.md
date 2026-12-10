@@ -38,7 +38,7 @@ PIT p-values use a fixed-parameter reference distribution.
 ==========================================================================
 ```
 
-The model is correctly specified here, and no test rejects at 5%. Each test is also an attribute of the result, such as `tests.li_mak`, and `tests.to_frame()` collects them in a table with one row per test:
+The model is correctly specified here, and no test rejects at 5%. Each test is also an attribute of the result, such as `tests.li_mak`, and `tests.table()` collects them in a table with one row per test:
 
 ```python
 print(tests.li_mak)

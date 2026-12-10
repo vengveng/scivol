@@ -34,7 +34,8 @@ class DummyResult:  # simple stand-in for EstimationResult
 # ------------------------------------------------------------------ #
 # helper fixtures
 # ------------------------------------------------------------------ #
-FIXED = {"x", "hold_back", "scale", "method", "index", "name"}
+DEFAULTS = dict(x=None, method="mle", coordinates="automatic", starts="auto", initial_params=None, maxiter=1000,
+                accuracy=1e-10, hold_back=0, scale=None, boundary="withhold", fixed=None)
 
 
 @pytest.fixture
@@ -45,7 +46,7 @@ def monkeypatched_routine(monkeypatch):
     def fake_fit(spec, y, **kw):
         calls["spec"] = spec
         calls["y"] = y
-        calls["kw"] = {k: v for k, v in kw.items() if k not in FIXED}
+        calls["kw"] = {k: v for k, v in kw.items() if k in DEFAULTS and v != DEFAULTS[k]}
         calls["method"] = kw["method"]
         return DummyResult(spec, len(y), kw)
 
@@ -79,10 +80,12 @@ def test_fit_default_method(monkeypatched_routine, sample_data):
 def test_fit_passes_kwargs(monkeypatched_routine, sample_data):
     model = GARCH(1, 1)
 
-    res = model.fit(sample_data, foo="bar")
+    res = model.fit(sample_data, maxiter=7, starts=2)
 
-    assert monkeypatched_routine["kw"] == {"foo": "bar"}
+    assert monkeypatched_routine["kw"] == {"maxiter": 7, "starts": 2}
     assert isinstance(res, DummyResult)
+    with pytest.raises(TypeError):
+        model.fit(sample_data, foo="bar")
 
 
 def test_small_sample_warning_is_recorded_not_emitted(monkeypatched_routine):
@@ -104,9 +107,9 @@ def test_small_sample_warning_is_recorded_not_emitted(monkeypatched_routine):
 def test_fit_on_composite_spec(monkeypatched_routine, sample_data):
     spec = GARCH(1, 1) + ARMA(1, 0)  # CompositeSpec
 
-    res = spec.fit(sample_data, answer=42)
+    res = spec.fit(sample_data, accuracy=1e-8)
 
-    assert monkeypatched_routine["kw"] == {"answer": 42}
+    assert monkeypatched_routine["kw"] == {"accuracy": 1e-8}
     assert isinstance(res, DummyResult)
 
     # CompositeSpec has a volatility component

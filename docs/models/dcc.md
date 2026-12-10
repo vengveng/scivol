@@ -27,7 +27,7 @@ print(result.summary())
   Method: Gaussian correlation MLE
   Obs: 2000  Series: 3  Success: True
   Time: 0.0128s  Iterations: 12
-  Log-lik: 235.6575  AIC: -467.3150  BIC: -456.1132
+  Log-lik: 235.6575  AIC: -467.3150  BIC: -456.1132  HQIC: -463.2019
   Marginals stored: Yes
 ------------------------------------------------------------------------
 Param      Estimate     MLE SE     Rob SE     t-stat
@@ -108,7 +108,7 @@ result = DCC().fit_from_residuals(eps)
 print(result.persistence, result.log_likelihood)
 ```
 
-The marginals are taken to be Normal unless you describe them through `marginals`, one `Distribution` per series; the [API page](../api.md#innovation-densities-for-dcc) shows how. Starting points work as in univariate fits: `starts` accepts the same values, the candidates are $(a,b)=(0.05,0.90)$ and $(0.02,0.80)$, and `theta0` or `initial_result` gives a single start. The default budget is 500 iterations at `accuracy=1e-10`. `result.starts`, `result.path` and `result.phases` record what ran.
+The marginals are taken to be Normal unless you describe them through `marginals`, one `Distribution` per series; the [API page](../api.md#innovation-densities-for-dcc) shows how. Starting points work as in univariate fits: `starts` accepts the same values, the candidates are $(a,b)=(0.05,0.90)$ and $(0.02,0.80)$, and `initial_params` gives a single start: a vector, a mapping by parameter name, or an earlier DCC result. The default budget is 1,000 iterations at `accuracy=1e-10`. As for univariate fits, `result.fit_info` records the starts and the phases that ran.
 
 A result from `fit_from_residuals` has correlation paths but no marginal models, so it cannot forecast or simulate returns. Those methods need a result from `fit`.
 

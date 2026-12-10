@@ -2654,7 +2654,7 @@ class TestDCCGARCH:
 
     def test_dcc_convergence(self, dcc_result) -> None:
         """DCC optimisation should converge."""
-        assert dcc_result.converged
+        assert dcc_result.success
 
     def test_dcc_parameter_recovery(self, dcc_result) -> None:
         """DCC parameters should be close to truth."""
@@ -2745,7 +2745,7 @@ class TestDCCStudentT:
 
     def test_convergence(self, result) -> None:
         fitted, _ = result
-        assert fitted.success and fitted.converged
+        assert fitted.success and fitted.fit_info.optimizer_terminated
 
     def test_parameter_recovery(self, result) -> None:
         fitted, truth = result
@@ -2816,7 +2816,7 @@ def test_standalone_mean_tensor_recovery(family, density):
     np.testing.assert_allclose(result.params.iloc[:k], coefficients, atol=0.12, rtol=0)
     assert abs(result.params.iloc[k] - 1.2) < 0.25  # sigma2
     truth = np.r_[coefficients, 1.2, shape]
-    assert result.log_likelihood >= spec.loglikelihood(data, truth, x=x) - 1e-6
+    assert result.log_likelihood >= spec.log_likelihood(data, truth, x=x) - 1e-6
 
 
 # -----------------------------------------------------------------------------
@@ -2917,7 +2917,7 @@ def test_variance_in_mean_recovery(family, form):
     # APARCH's delta and gamma are weakly identified: judge every estimate by its standard error.
     distance = np.abs(result.params.to_numpy() - truth) / result.std_errors.to_numpy()
     assert np.all(distance < 3.5), dict(zip(result.params.index, distance.round(2)))
-    assert result.log_likelihood >= spec.loglikelihood(y, truth) - 1e-6
+    assert result.log_likelihood >= spec.log_likelihood(y, truth) - 1e-6
 
 
 # -----------------------------------------------------------------------------
@@ -2948,7 +2948,7 @@ def test_regression_with_arma_errors_recovery(volatility):
     truth = np.r_[c, phi, beta, theta_ma, variance, 1 / 7]
     distance = np.abs(result.params.to_numpy() - truth) / result.std_errors.to_numpy()
     assert np.all(distance < 3.5), dict(zip(result.params.index, distance.round(2)))
-    assert result.log_likelihood >= spec.loglikelihood(y[200:], truth, x=x[200:]) - 1e-6
+    assert result.log_likelihood >= spec.log_likelihood(y[200:], truth, x=x[200:]) - 1e-6
 
 
 # -----------------------------------------------------------------------------

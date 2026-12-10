@@ -92,14 +92,14 @@ def test_bootstrap_errors_are_close_to_the_information_errors_inside(garch_data)
     ratio = boot.std_errors / result.std_errors
     assert np.all((ratio > 0.6) & (ratio < 2.5)), ratio
     intervals = boot.intervals(0.9)
-    assert np.all((intervals[:, 0] <= result.params) & (result.params <= intervals[:, 1]))
+    assert np.all((intervals["lower"] <= result.params) & (result.params <= intervals["upper"]))
 
 
 def test_bootstrap_keeps_the_boundary_law(garch_data):
     result = GARCH(2, 1).fit(garch_data)
     boot = result.bootstrap(150, seed=1)
     assert 0.1 < np.mean(boot.draws[:, 2] == 0.0) < 0.9  # a point mass at the bound
-    assert np.all(boot.intervals()[:, 0] >= np.nan_to_num(boot.lower, nan=-np.inf))
+    assert np.all(boot.intervals()["lower"] >= np.nan_to_num(boot.lower, nan=-np.inf))
 
 
 def test_bootstrap_runs_on_an_integrated_fit(shifted):

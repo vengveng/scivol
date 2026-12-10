@@ -32,7 +32,7 @@ def test_joint_normal_likelihood_is_normalized(mean_factory, vol_factory, p, q):
     expected = -0.5 * np.sum(
         np.log(2.0 * np.pi) + np.log(state.sigma2) + state.residuals**2 / state.sigma2
     )
-    assert spec.loglikelihood(data, theta, x=x) == pytest.approx(expected, rel=2e-13)
+    assert spec.log_likelihood(data, theta, x=x) == pytest.approx(expected, rel=2e-13)
     fixed = spec.fix(data, theta, x=x)
     assert fixed.log_likelihood == pytest.approx(expected, rel=2e-13)
 

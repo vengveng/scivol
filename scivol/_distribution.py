@@ -34,8 +34,8 @@ class Distribution:
         unknown = sorted(set(shapes) - set(expected))
         missing = [n for n in expected if n not in shapes]
         if unknown or missing:
-            needs = ", ".join(expected) if expected else "no shapes"
-            raise TypeError(f"{name} takes {needs}" + (f"; missing {', '.join(missing)}" if missing else "")
+            needs = ", ".join("lambda_" if n == "lambda" else n for n in expected) if expected else "no shapes"
+            raise TypeError(f"{name} takes {needs}" + (f"; missing {', '.join('lambda_' if n == 'lambda' else n for n in missing)}" if missing else "")
                             + (f"; unknown {', '.join(unknown)}" if unknown else ""))
         values = []
         for d in domain:

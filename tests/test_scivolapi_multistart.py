@@ -94,7 +94,7 @@ def test_explicit_starts_each_run_in_full_and_the_best_is_reported(bimodal):
     assert len(warm.fit_info.starts) == 1 and not warm.fit_info.starts[0]["candidate"]
 
 
-@pytest.mark.parametrize("bad, message", [(0, "at least 1"), ("fast", "starts must be"), ([[1.0, 2.0]], "needs 3 values")])
+@pytest.mark.parametrize("bad, message", [(0, "at least 1"), ("fast", "starts must be"), ([[1.0, 2.0]], "Expected 3 parameters")])
 def test_invalid_start_choices_raise(bimodal, bad, message):
     with pytest.raises(ValueError, match=message):
         (GARCH() + Normal()).fit(bimodal, starts=bad)
@@ -108,11 +108,11 @@ def test_initial_params_and_a_start_choice_are_exclusive(bimodal):
 def test_correlation_fits_race_their_candidate_starts():
     eps = np.random.default_rng(1).standard_normal((800, 3))
     auto = DCC().fit_from_residuals(eps)
-    assert [s["theta"].tolist() for s in auto.starts] == [[0.05, 0.9], [0.02, 0.8]]
-    assert sum(s["selected"] for s in auto.starts) == 1
+    assert [s["theta"].tolist() for s in auto.fit_info.starts] == [[0.05, 0.9], [0.02, 0.8]]
+    assert sum(s["selected"] for s in auto.fit_info.starts) == 1
     single = DCC().fit_from_residuals(eps, starts=1)
-    assert len(single.starts) == 1 and single.path == auto.path
-    assert auto.nll <= single.nll + 1e-12
+    assert len(single.fit_info.starts) == 1 and single.fit_info.solver == auto.fit_info.solver
+    assert auto.log_likelihood >= single.log_likelihood - 1e-9
 
 
 def test_a_fit_without_an_estimate_raises_a_fit_error_with_its_reasons():

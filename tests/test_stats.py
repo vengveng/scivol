@@ -38,7 +38,7 @@ def test_estimates_and_inference_are_named(fits):
 def test_a_named_series_passes_back_in_by_name(data, fits):
     r = fits["normal"]
     shuffled = r.params.iloc[::-1]
-    assert GARCH(1, 1).loglikelihood(data, shuffled) == pytest.approx(r.log_likelihood, rel=1e-12)
+    assert GARCH(1, 1).log_likelihood(data, shuffled) == pytest.approx(r.log_likelihood, rel=1e-12)
 
 
 # Tests of series
@@ -153,5 +153,6 @@ def test_dcc_takes_distributions_as_marginals():
     result = DCC(distribution="studentt").fit_from_residuals(eps, marginals=[StudentT().distribution(eta=1 / 8)] * 3)
     assert list(result.params.index) == ["a[1]", "b[1]", "eta"]
     assert result.persistence == pytest.approx(result.params["a[1]"] + result.params["b[1]"])
-    assert list(result.std_errors.index) == list(result.params.index)
-    assert result.cov_matrix is None or list(result.cov_matrix.index) == list(result.params.index)
+    assert result.fit_info.inference_status == "at_boundary"  # a[1] = 0
+    assert result.std_errors is None and result.cov_matrix is None
+    assert list(result.table().index) == list(result.params.index)

@@ -70,7 +70,7 @@ def test_fit_many_records_failures_without_losing_successes(returns_frame: pd.Da
     assert batch.succeeded == ("a", "b")
     assert batch.failed == ("c",)
     assert batch.failures["c"].error_type == "ValueError"
-    assert batch.to_dataframe().loc["c", "status"] == "failed"
+    assert batch.table().loc["c", "status"] == "failed"
 
 
 def test_fit_many_summarizes_recorded_fit_warnings(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -86,7 +86,7 @@ def test_fit_many_summarizes_recorded_fit_warnings(monkeypatch: pytest.MonkeyPat
     expected = "10 obs for 3 parameters; recommend >15."
     assert batch.warning_summary == (f"2 series: {expected}",)
     assert batch.warnings == {"a": (expected,), "b": (expected,)}
-    assert batch.to_dataframe().loc["a", "warning_count"] == 1
+    assert batch.table().loc["a", "warning_count"] == 1
 
 
 def test_fit_many_warm_starts_each_series(returns_frame: pd.DataFrame) -> None:
@@ -137,7 +137,7 @@ def test_warm_start_rejects_a_different_specification(returns_frame: pd.DataFram
         returns_frame["a"], maxiter=50
     )
 
-    with pytest.raises(ValueError, match="Warm-start result"):
+    with pytest.raises(ValueError, match="The result is for GARCH"):
         (GJRGARCH(1, 1) + Normal()).fit(
             returns_frame["a"], initial_params=source, maxiter=2
         )

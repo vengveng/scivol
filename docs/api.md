@@ -31,13 +31,12 @@ This page lists the public names of the `scivol` package with their signatures. 
 These methods exist on every component and `CompositeSpec`.
 
 ```text
-spec.fit(data, *, x=None, hold_back=0, scale=None, method="mle",
-         coordinates="automatic", maxiter=1000, accuracy=1e-10,
-         initial_params=None, starts="auto", boundary="withhold", fixed=None, n_jobs=None,
-         show_progress=None)
+spec.fit(data, *, x=None, method="mle", coordinates="automatic", starts="auto",
+         initial_params=None, maxiter=1000, accuracy=1e-10, hold_back=0, scale=None,
+         boundary="withhold", fixed=None, n_jobs=None, show_progress=None)
 ```
 
-Fits the model and returns an `EstimationResult` (or a dict of results for a multi-column input). [Estimation](estimation.md#fit-options) describes the options; unknown options raise `TypeError`. `x` takes a DataFrame, named Series, or array (routed to the mean when present, else to the variance), or a mapping `{"mean": X, "volatility": Z}`; pandas inputs must share `data`'s index ([mean regressors](models/mean.md#regressors), [variance regressors](models/volatility.md#variance-regressors)). Every method below that takes `x` accepts the same forms.
+Fits the model and returns an `EstimationResult` (or a dict of results for a multi-column input). [Estimation](estimation.md#fit-options) describes the options. A starting point, in `initial_params` or in the list `starts`, is a parameter vector, a mapping by name like `params` below, or a result of the same model. `x` takes a DataFrame, named Series, or array (routed to the mean when present, else to the variance), or a mapping `{"mean": X, "volatility": Z}`; pandas inputs must share `data`'s index ([mean regressors](models/mean.md#regressors), [variance regressors](models/volatility.md#variance-regressors)). Every method below that takes `x` accepts the same forms.
 
 ```text
 spec.fit_many(data, *, initial_results=None, n_jobs=None, timeout=None,
@@ -46,15 +45,15 @@ spec.fit_rolling(data, *, window, step=1, expanding=False, initial_results=None,
                  n_jobs=None, timeout=None, on_error="record", **fit_options)
 ```
 
-Fit each column, or each window of each column, and return a `BatchFitResult` or a `RollingFitResult`; see [multiple series](multiple-series.md).
+Fit each column, or each window of each column, and return a `BatchFitResult` or a `RollingFitResult`; see [multiple series](multiple-series.md). Wherever a method takes `n_jobs`, `None` uses up to four threads and `-1` one per core.
 
 ```text
-spec.loglikelihood(data, params, *, x=None, hold_back=0, scale=None)  -> float
-spec.score(data, params, ...)                                       -> array (k,)
-spec.hessian(data, params, ...)                                     -> array (k, k)
-spec.filter(data, params, ...)                                      -> FilteredState
-spec.fix(data, params, ...)                                         -> FixedResult
-spec.simulate(n_obs, params, *, burn=500, seed=None, x=None)             -> SimulationResult
+spec.log_likelihood(data, params, *, x=None, hold_back=0, scale=None)  -> float
+spec.score(data, params, ...)                                         -> array (k,)
+spec.hessian(data, params, ...)                                       -> array (k, k)
+spec.filter(data, params, ...)                                        -> FilteredState
+spec.fix(data, params, ...)                                           -> FixedResult
+spec.simulate(n_obs, params, *, burn=500, seed=None, x=None)          -> SimulationResult
 ```
 
 The first five evaluate the model at given parameters: the log-likelihood, its gradient and Hessian, the fitted paths, and a result object with the methods of a fitted result. `params` is a parameter vector, a mapping by name in which lag blocks can be lists, such as `{"omega": 0.1, "alpha": [0.1], "beta": [0.8]}`, or a fitted result of the same specification. `simulate` generates a new series; see [forecasting and simulation](forecasting-and-simulation.md#simulating-new-series).
@@ -88,6 +87,7 @@ The first five evaluate the model at given parameters: the log-likelihood, its g
 | `news_impact(residuals, *, variance=None)` | the next conditional variance at each latest residual in `residuals`; see [news impact curves](models/volatility.md#news-impact-curves) |
 | `diagnostics(cells=40, lags=10, *, df_adjustment=None)` | `Diagnostics`, the battery of specification tests, printed as a report; see [diagnostics](diagnostics.md) |
 | `filter()` | `FilteredState` at the estimates |
+| `simulate(n_obs, *, seed=None, x=None)` | `SimulationResult`, one path continuing the sample from its end |
 | `bootstrap(replications=499, *, m=None, seed=0, n_jobs=None)` | `BootstrapResult`, the m-out-of-n parametric bootstrap; see [inference](inference.md#standard-errors-at-a-boundary) |
 | `to_dict()` | estimates, standard errors and metadata as a dictionary |
 
@@ -95,7 +95,7 @@ The first five evaluate the model at given parameters: the log-likelihood, its g
 
 A `FixedResult`, returned by `spec.fix`, has the same attributes and methods, with `method="FIXED"`, `parameter_source="supplied"` and no covariance matrix.
 
-`FilteredState` holds the scored `data`, `mean`, `residuals`, `sigma2`, `std_resid` and `log_likelihood` at given parameters, plus the `score` and `hessian` of the log-likelihood when requested. `ForecastResult` has `mean`, `variance`, `residual_variance` (alias `sigma2`), `volatility` and `residual_volatility`, and the methods `quantile(level)`, `var(level)` and `es(level)`. `SimulationResult` has `data`, `mean`, `residuals`, `sigma2` and `innovations`. `BootstrapResult` has `param_names`, `estimate`, `draws`, `m`, `n`, `replications`, `failures`, `std_errors` and `intervals(level=0.95)`. Each has a `to_dict()` method.
+`FilteredState` holds the scored `data`, `mean`, `residuals`, `sigma2`, `std_resid` and `log_likelihood` at given parameters, plus the `score` and `hessian` of the log-likelihood when requested. `ForecastResult` has `mean`, `variance`, `residual_variance` (alias `sigma2`), `volatility` and `residual_volatility`, and the methods `quantile(level)`, `var(level)` and `es(level)`. `SimulationResult` has `data`, `mean`, `residuals`, `sigma2` and `innovations`. `BootstrapResult` has `param_names`, `estimate`, `draws`, `m`, `n`, `replications` and `failures`, the Series `std_errors`, and `intervals(level=0.95)`, a DataFrame with the columns `lower` and `upper`. Each has a `to_dict()` method.
 
 ## Statistical tests
 
@@ -121,11 +121,11 @@ stats.wald(result, names, values=0.0, *, robust=False)
 stats.likelihood_ratio(restricted, unrestricted, *, level=0.05, max_steps=8)
 ```
 
-[Diagnostics](diagnostics.md) describes the tests of series, PITs and forecasts, and [inference](inference.md#testing-parameters) the Wald and likelihood-ratio tests. `ConfidenceSetResult` has `included`, `eliminated`, `p_values` (a Series by model), `confidence`, `block_length` and `statistic`. `Diagnostics`, from `result.diagnostics()`, has one attribute per test (`residual_ljung_box`, `li_mak`, `sign_bias`, `dgt`, `pit_ljung_box`, `pit_normal_ljung_box`, `berkowitz`), plus `pit`, `n_obs`, `distribution`, `shapes`, `tests()` and `to_frame()`.
+[Diagnostics](diagnostics.md) describes the tests of series, PITs and forecasts, and [inference](inference.md#testing-parameters) the Wald and likelihood-ratio tests. `ConfidenceSetResult` has `included`, `eliminated`, `p_values` (a Series by model), `confidence`, `block_length` and `statistic`. `Diagnostics`, from `result.diagnostics()`, has one attribute per test (`residual_ljung_box`, `li_mak`, `sign_bias`, `dgt`, `pit_ljung_box`, `pit_normal_ljung_box`, `berkowitz`), plus `pit`, `n_obs`, `distribution`, `shapes`, `tests()` and `table()`.
 
 ## Innovation distributions
 
-`Distribution` is a standardized innovation distribution (mean 0, variance 1) at given shapes. A fit returns its own as `result.innovations`, and each density builds one via `distribution(**shapes)`, such as `SkewT().distribution(eta=0.15, lam=-0.1)` (for densities with a `lambda` shape, unpack `**{"lambda": ...}`).
+`Distribution` is a standardized innovation distribution (mean 0, variance 1) at given shapes. A fit returns its own as `result.innovations`, and each density builds one via `distribution(**shapes)`, such as `SkewT().distribution(eta=0.15, lam=-0.1)` The generalized hyperbolic index `lambda` is a Python keyword, so it is passed as `lambda_`, as in `VarianceGamma().distribution(rho=0.0, lambda_=2.0)`; elsewhere, as in `params` and `fixed`, it keeps the name `"lambda"`.
 
 | Attribute or method | Contents |
 | --- | --- |
@@ -145,24 +145,24 @@ The functions take scalars, arrays or Series and return the same kind. [Densitie
 DCC(p=1, q=1, distribution="gaussian")
 CCC()
 
-DCC.fit(returns, univariate_spec=None, univariate_results=None,
+DCC.fit(returns, *, univariate_spec=None, univariate_results=None,
         univariate_initial_results=None, univariate_fit_kwargs=None,
-        n_jobs=None, marginal_timeout=None, **correlation_options)   -> DCCResult
-CCC.fit(returns, univariate_spec=None, univariate_results=None,
+        n_jobs=None, marginal_timeout=None, initial_params=None,
+        starts="auto", maxiter=1000, accuracy=1e-10)                -> DCCResult
+CCC.fit(returns, *, univariate_spec=None, univariate_results=None,
         univariate_initial_results=None, univariate_fit_kwargs=None,
-        n_jobs=None, marginal_timeout=None)                          -> CCCResult
+        n_jobs=None, marginal_timeout=None)                         -> CCCResult
 
-DCC.fit_from_residuals(eps, Qbar=None, theta0=None, initial_result=None,
-                       maxiter=None, accuracy=1e-10, marginals=None,
-                       starts="auto")                                -> DCCResult
-CCC.fit_from_residuals(eps, Qbar=None, marginals=None)               -> CCCResult
+DCC.fit_from_residuals(eps, *, Qbar=None, marginals=None, initial_params=None,
+                       starts="auto", maxiter=1000, accuracy=1e-10)  -> DCCResult
+CCC.fit_from_residuals(eps, *, Qbar=None, marginals=None)            -> CCCResult
 
 DCC.fit_rolling(returns, *, window, step=1, expanding=False, univariate_spec=None,
                 initial_result=None, univariate_fit_kwargs=None, n_jobs=None,
-                marginal_timeout=None, maxiter=None)                 -> RollingDCCResult
+                marginal_timeout=None, maxiter=1000)                -> RollingDCCResult
 ```
 
-`distribution` is `"gaussian"` (or `"normal"`) or `"studentt"` (or `"t"`). `univariate_spec` defaults to `GARCH(1, 1) + Normal()`. `correlation_options` are the options of `fit_from_residuals`, and `maxiter=None` means 500 iterations. [DCC and CCC](models/dcc.md) explains the two stages and the options.
+`distribution` is `"gaussian"` (or `"normal"`) or `"studentt"` (or `"t"`). `univariate_spec` defaults to `GARCH(1, 1) + Normal()`. `initial_params`, `starts`, `maxiter` and `accuracy` work as in univariate fits, and `initial_params` also takes a DCC result of the same model. [DCC and CCC](models/dcc.md) explains the two stages and the options.
 
 `DCCResult` and `CCCResult` share these attributes and methods:
 
@@ -170,18 +170,21 @@ DCC.fit_rolling(returns, *, window, step=1, expanding=False, univariate_spec=Non
 | --- | --- |
 | `params` | the estimates as a Series by parameter name (`a[1]`, `b[1]`, `eta`); empty for CCC |
 | `theta` | the parameter vector, empty for CCC |
-| `log_likelihood`, `aic`, `bic` | statistics of the correlation stage |
+| `log_likelihood`, `aic`, `bic`, `hqic` | statistics of the correlation stage |
+| `success`, `warnings`, `n_iter`, `time_elapsed`, `fit_info` | how the correlation fit went, recorded as for univariate fits |
+| `std_errors`, `std_errors_robust`, `tvalues`, `pvalues` | Series by parameter name, or `None` where the correlation stage's inference is not available; empty for CCC |
+| `table(robust=False)` | DataFrame of estimates, standard errors, t-statistics and p-values |
 | `Rt` | conditional correlation matrices, shape `(T, N, N)` |
 | `corr(i, j)` | the correlation path of one pair, by position or column name |
 | `unconditional_corr` | the target $\overline Q$ normalized to a correlation matrix |
 | `univariate_results` | the marginal fits, or `None` after `fit_from_residuals` |
-| `summary()` | the estimation report |
-| `forecast_correlation(horizon=10, *, simulations=10000, seed=0)` | array `(horizon, N, N)` |
+| `summary()`, `to_dict()` | the estimation report, and the key results as a dictionary |
+| `forecast_correlation(horizon=10, *, simulations=10000, seed=0)` | array `(horizon, N, N)`; works after `fit_from_residuals` too |
 | `forecast(horizon=10, *, x=None, simulations=10000, seed=0)` | forecasts of marginal means, variances and covariances |
 | `simulate(n_obs, *, seed=None, x=None)` | one continuation of the sample |
 | `scenarios(n_draws, *, seed=None, x=None, innovations="parametric")` | `MultivariateScenarioResult` of one-step draws |
 
-A `DCCResult` also has `success`, `converged`, `inference`, `warnings`, `kkt_residual`, `nit`, `phases`, `path` and `starts`, which describe the correlation fit, `persistence`, `shapes`, `param_names`, the Series `std_errors` and `std_errors_robust`, and the DataFrames `cov_matrix`, `cov_robust`, `hessian` and `opg`. The standard errors are NaN where the status is not `available`. A `CCCResult` has `average_correlation`, the mean of the off-diagonal correlations. [Forecasting and simulation](forecasting-and-simulation.md#multivariate-forecasts) gives the shapes of the forecast and simulation outputs.
+A `DCCResult` also has `persistence`, `shapes`, `param_names` and the DataFrames `cov_matrix`, `cov_robust`, `hessian` and `opg`; `fit_info.inference_status` gives the status of the correlation stage. `forecast`, `simulate` and `scenarios` need the marginal models, so they raise on a result from `fit_from_residuals`. A `CCCResult` has `average_correlation`, the mean of the off-diagonal correlations. [Forecasting and simulation](forecasting-and-simulation.md#multivariate-forecasts) gives the shapes of the forecast and simulation outputs.
 
 ### Innovation densities for DCC
 
@@ -216,13 +219,15 @@ ConfidenceSet(reduction=GeneralToSpecific(), holdout=0.2, confidence=0.90,
               loss="log_score", refit_every=20, bootstrap_draws=4999, seed=None)
 ```
 
-`constant_variance=None` adds the constant-variance candidates the model admits, which excludes them with variance regressors or a variance in the mean; `True` requires them and `False` leaves them out. `procedure=None` means `GeneralToSpecific()`. `InformationCriterion` used as a procedure needs `adequacy=True` or `False`, and `ConfidenceSet` needs a holdout of at least 500 observations. [Model selection](selection.md) describes the procedures and the `SelectionResult` attributes.
+`constant_variance=None` adds the constant-variance candidates the model admits, which excludes them with variance regressors or a variance in the mean; `True` requires them and `False` leaves them out. `y` is an array, a Series or a one-column DataFrame, and the selected fit keeps a pandas index. `procedure=None` means `GeneralToSpecific()`. `InformationCriterion` used as a procedure needs `adequacy=True` or `False`, and `ConfidenceSet` needs a holdout of at least 500 observations. [Model selection](selection.md) describes the procedures and the `SelectionResult` attributes.
 
 ## Batch and rolling results
 
-`BatchFitResult` maps series names to `EstimationResult` objects, and has `results`, `failures` (a mapping to `BatchFitFailure` records), `succeeded`, `failed`, `warnings`, `warning_summary`, `elapsed` and `to_dataframe()`. `BatchFitFailure` has the fields `series`, `error_type`, `message`, `elapsed` and `timed_out`.
+`BatchFitResult` maps series names to `EstimationResult` objects, and has `results`, `failures` (a mapping to `BatchFitFailure` records), `succeeded`, `failed`, `warnings`, `warning_summary`, `elapsed` and `table()`, one row per series. `BatchFitFailure` has the fields `series`, `error_type`, `message`, `elapsed` and `timed_out`.
 
-`RollingFitResult` is a sequence of `RollingFitWindow(start, stop, label, batch)`, whose `result` is the window's fit when the data are one series, and `RollingDCCResult` a sequence of `RollingDCCWindow(start, stop, label, result)`. `start` and `stop` delimit the rows of the window, with `stop` exclusive, and `label` is the index label of its last row.
+`RollingFitResult` is a sequence of `RollingFitWindow(start, stop, label, batch)`, whose `result` is the window's fit when the data are one series, and `RollingDCCResult` a sequence of `RollingDCCWindow(start, stop, label, result)`. `start` and `stop` delimit the rows of the window, with `stop` exclusive, and `label` is the index label of its last row. `RollingFitResult.table()` has one row per window and series, and `RollingDCCResult.table()` one per window.
+
+Every result class is importable from `scivol`: `EstimationResult`, `FixedResult`, `FitMetadata`, `ForecastResult`, `FilteredState`, `SimulationResult`, `BootstrapResult`, `BatchFitResult`, `RollingFitResult`, `SelectionResult`, `DCCResult`, `CCCResult`, `MultivariateForecastResult`, `MultivariateSimulationResult`, `MultivariateScenarioResult` and `RollingDCCResult`.
 
 ## Errors
 
@@ -240,4 +245,4 @@ print(settings.names.resolve("alpha[1]"))  # a[1]
 settings.names.reset()
 ```
 
-`Role` enumerates the component roles `MEAN`, `VOLATILITY`, `DENSITY` and `CORRELATION`, for use with `spec.get_component(Role.VOLATILITY)`. `scivol.__version__` is the package version.
+`Role` enumerates the component roles `MEAN`, `VOLATILITY` and `DENSITY`, for use with `spec.get_component(Role.VOLATILITY)`. `scivol.__version__` is the package version.
