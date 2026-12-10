@@ -29,7 +29,7 @@ bool finite(std::span<const double> v)
 
 // The recursions after a run: rows [0, observed) filtered, then the last path.
 struct Run {
-    std::vector<double> e, h, state, scale;
+    std::vector<double> e, h, state, scale, components;
     std::size_t observed = 0;
     Simulation paths;
 };
@@ -53,6 +53,7 @@ Run run(const Model& model, std::span<const double> theta, std::vector<double> y
     r.h.assign(rows, 0.0);
     r.state.assign(rows, 0.0);
     r.scale.assign(rows, 0.0);
+    r.components.assign(rows * model.component_names().size(), 0.0);
     std::vector<double> e2(rows, 0.0);
     y.resize(lags + rows, 0.0);
     Simulation& s = r.paths;
@@ -66,7 +67,7 @@ Run run(const Model& model, std::span<const double> theta, std::vector<double> y
     const detail::PathInput in{spec, layout, theta.data(), seed, lags, observed, horizon,
                                x.empty() ? nullptr : x.data(), z.data(), paths};
     detail::PathBuffers b{y.data(), r.e.data(), e2.data(), r.h.data(), r.state.data(), r.scale.data(),
-                          s.y.data(), s.mean.data(), s.residual.data(), s.variance.data()};
+                          r.components.data(), s.y.data(), s.mean.data(), s.residual.data(), s.variance.data()};
     switch (detail::path_runner_for(spec)(in, b)) {
     case PathStatus::ok: break;
     case PathStatus::not_evaluable: throw std::domain_error("the model cannot be evaluated at theta");
@@ -131,8 +132,9 @@ Simulation simulate_series(const Model& model, std::span<const double> theta, st
     // over x as part of the intercept. A nonstationary recursion (admitted by
     // an integrated or absent stationarity declaration) has none to start from.
     std::vector<double> level_theta(theta.begin(), theta.end());
+    const std::size_t intercept = layout.volatility + layout.family->intercept(layout);
     for (std::size_t j = 0; j < layout.vexog_count; ++j) {
-        level_theta[layout.volatility] += theta[layout.vexog + j] * average(spec.mean.exog.size() + j);
+        level_theta[intercept] += theta[layout.vexog + j] * average(spec.mean.exog.size() + j);
         level_theta[layout.vexog + j] = 0.0;
     }
     const double seed = layout.family->simulation_seed(layout, level_theta.data());
@@ -189,8 +191,10 @@ Forecast forecast(const Model& model, std::span<const double> theta, std::span<c
             for (std::size_t j = 0; j < kv; ++j)
                 terms[f] += theta[layout.vexog + j] * future_x[f * spec.columns() + spec.mean.exog.size() + j];
     }
-    const detail::FilteredPaths past{filtered.e, filtered.h, filtered.state, filtered.observed,
-                                     filtered.paths.variance[0], terms};
+    const std::size_t components = model.component_names().size();
+    const detail::FilteredPaths past{filtered.e, filtered.h, filtered.state,
+                                     std::span<const double>(filtered.components).first((filtered.observed + 1) * components),
+                                     filtered.observed, filtered.paths.variance[0], terms};
     layout.family->variance_forecast(layout, theta.data(), past, {f.residual_variance.data(), exact});
     Simulation s;
     if (horizon > std::min(exact, exact_mean)) {

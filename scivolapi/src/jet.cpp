@@ -29,12 +29,13 @@ void expand(const double* packed_matrix, std::size_t n, double* dense) noexcept
 
 bool sized(std::span<double> s, std::size_t n) { return s.size() == n; }
 
-bool outputs_fit(unsigned request, const JetOutput& out, std::size_t dim, std::size_t n)
+bool outputs_fit(unsigned request, const JetOutput& out, std::size_t dim, std::size_t n, std::size_t components)
 {
     if ((request & gradient) && !sized(out.gradient, dim)) return false;
     if ((request & hessian) && !sized(out.hessian, dim * dim)) return false;
     if ((request & paths)
-        && !(sized(out.paths.residual, n) && sized(out.paths.variance, n) && sized(out.paths.innovation, n)))
+        && !(sized(out.paths.residual, n) && sized(out.paths.variance, n) && sized(out.paths.innovation, n)
+             && (out.paths.components.empty() || sized(out.paths.components, n * components))))
         return false;
     if ((request & scores) && !sized(out.scores, n * dim)) return false;
     if ((request & terms) && !sized(out.terms, n)) return false;
@@ -56,6 +57,7 @@ void write_paths(const Work& work, std::size_t n, Paths& paths)
         paths.variance[t] = work.vol.h[t];
         paths.innovation[t] = work.e[t] / std::sqrt(work.vol.h[t]);
     }
+    std::copy_n(work.vol.components, paths.components.size(), paths.components.data());
 }
 
 JetResult finish(unsigned request, const ThetaResult& r, bool paths_ok)
@@ -115,9 +117,10 @@ JetResult Jet::theta(std::span<const double> theta, unsigned request, JetOutput&
 {
     const detail::Layout layout(model_.spec());
     const std::size_t dim = layout.dimension, n = sample_.scored();
-    if (request == 0u || (request & ~all_requests) || theta.size() != dim || !outputs_fit(request, out, dim, n))
-        return {};
     const detail::Kernel kernel = detail::kernel_for(model_.spec());
+    if (request == 0u || (request & ~all_requests) || theta.size() != dim
+        || !outputs_fit(request, out, dim, n, kernel.shape.components))
+        return {};
     Work work = detail::carve(work_.data(), layout, kernel.shape, n);
 
     double v = 0.0;
@@ -145,10 +148,10 @@ JetResult Jet::z(std::span<const double> z, unsigned request, JetOutput& out)
 {
     const detail::Layout layout(model_.spec());
     const std::size_t dim = layout.dimension, n = sample_.scored();
-    if (request == 0u || (request & ~all_requests) || (request & (scores | kinks)) || z.size() != dim
-        || !outputs_fit(request, out, dim, n) || !detail::all_finite(z.data(), dim))
-        return {};
     const detail::Kernel kernel = detail::kernel_for(model_.spec());
+    if (request == 0u || (request & ~all_requests) || (request & (scores | kinks)) || z.size() != dim
+        || !outputs_fit(request, out, dim, n, kernel.shape.components) || !detail::all_finite(z.data(), dim))
+        return {};
     Work work = detail::carve(work_.data(), layout, kernel.shape, n);
 
     // One chart point serves theta(z), the Jacobian and the curvature.

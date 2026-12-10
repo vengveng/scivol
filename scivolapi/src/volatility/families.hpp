@@ -12,5 +12,6 @@ namespace scivolapi::detail {
 [[nodiscard]] const VolatilityFamily& egarch_family() noexcept;
 [[nodiscard]] const VolatilityFamily& aparch_family() noexcept;
 [[nodiscard]] const VolatilityFamily& constant_family() noexcept;
+[[nodiscard]] const VolatilityFamily& mf2_family() noexcept;
 
 }  // namespace scivolapi::detail

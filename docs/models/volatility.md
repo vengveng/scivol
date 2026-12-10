@@ -1,6 +1,6 @@
 # Volatility models
 
-A volatility component defines the conditional variance $h_t=\mathrm{Var}(e_t\mid\mathcal F_{t-1})$ of the residual $e_t=y_t-m_t$. The recursions below are written in terms of $e_t$ and the standardized innovation $z_t=e_t/\sqrt{h_t}$, which has zero mean and unit variance. Every component takes the number of shock lags `p` and the number of variance lags `q`, each from 0 to 8, and a `stationarity` declaration that sets its parameter domain:
+A volatility component defines the conditional variance $h_t=\mathrm{Var}(e_t\mid\mathcal F_{t-1})$ of the residual $e_t=y_t-m_t$. The recursions below are written in terms of $e_t$ and the standardized innovation $z_t=e_t/\sqrt{h_t}$, which has zero mean and unit variance. Every component except MF2-GARCH takes the number of shock lags `p` and the number of variance lags `q`, each from 0 to 8, and every component takes a `stationarity` declaration that sets its parameter domain:
 
 ```text
 GARCH(p=1, q=1, stationarity="covariance")
@@ -101,6 +101,75 @@ $$
 
 The condition on $P$ makes $E[\sigma_t^\delta]$ finite. With Student-t or skewed-t innovations the power moment additionally requires $\delta\eta<1$. At general $\delta$ the persistence condition says nothing exact about $E[h_t]$, so `unconditional_variance` is reported only at $\delta=2$, where the recursion is a variance recursion, and is NaN otherwise. One-step variance forecasts are exact; later horizons average simulated paths.
 
+## MF2-GARCH
+
+The multiplicative two-component model of [Conrad and Engle (2025)](../references.md#conrad-engle-2025) writes the variance as the product of a short-term component $g_t$, whose mean is one, and a long-term component $\tau_t$:
+
+$$
+h_t=g_t\tau_t,\qquad
+g_t=1-\phi+\bigl(\alpha+\gamma I(e_{t-1}<0)\bigr)\frac{e_{t-1}^2}{\tau_{t-1}}+\beta g_{t-1},
+$$
+
+$$
+\tau_t=\lambda_0+\lambda_1V_{t-1}+\lambda_2\tau_{t-1},\qquad
+V_{t-1}=\frac1m\sum_{j=1}^{m}\frac{e_{t-j}^2}{g_{t-j}},
+$$
+
+where $\phi=\alpha+\kappa\gamma+\beta$ and $\kappa=E[z^2I(z<0)]$ as in GJR-GARCH. The short-term component is a GJR-GARCH(1,1) recursion for $e_t^2/\tau_t$. The long-term component follows the average of the last $m$ shocks after the short-term component is divided out. `MF2GARCH(m=63, window="rolling")` has parameters `alpha`, `gamma`, `beta`, `lambda0`, `lambda1` and `lambda2`; the window length $m$ is part of the declaration, not a parameter. With `window="rolling"`, $\tau_t$ changes every row. With `window="block"`, it changes only at the first row of each block of $m$ rows, from the average over the block just ended, and is constant within a block. Variance regressors are added to $\lambda_0$.
+
+The example simulates a series with a one-month window and fits both windows and GJR-GARCH to it:
+
+```python
+from scivol import MF2GARCH, GJRGARCH, Normal
+
+truth = {"alpha": 0.01, "gamma": 0.14, "beta": 0.84,
+         "lambda0": 0.03, "lambda1": 0.15, "lambda2": 0.82}
+returns = (MF2GARCH(21) + Normal()).simulate(5000, truth, seed=3).data
+
+rolling = MF2GARCH(21).fit(returns)
+block = MF2GARCH(21, window="block").fit(returns)
+one_component = GJRGARCH(1, 1).fit(returns)
+print(rolling.params.round(4))
+print([round(r.log_likelihood, 2) for r in (rolling, block, one_component)])
+print(rolling.components.tail(3).round(4))
+print(round(rolling.persistence, 4), round(rolling.unconditional_variance, 4))
+```
+
+```text
+parameter
+alpha      0.0128
+gamma      0.1317
+beta       0.8442
+lambda0    0.0432
+lambda1    0.1411
+lambda2    0.8254
+Name: params, dtype: float64
+[-7402.12, -7408.95, -7414.55]
+      short_term  long_term
+4997      1.1251     0.7753
+4998      1.0778     0.8002
+4999      0.9918     0.8226
+0.8384 1.3809
+```
+
+`result.components` holds both components for every row, and their product is the conditional variance. The likelihoods of models with different $m$ or windows use the same rows and can be compared directly. The default domain is
+
+$$
+\alpha\ge0,\quad\alpha+\gamma\ge0,\quad\beta\ge0,\quad\lambda_0>0,\quad\lambda_1,\lambda_2\ge0,\quad
+\phi<1,\quad\lambda_1+\lambda_2<1,\quad\Gamma<1.
+$$
+
+The conditions on $\phi$ and $\lambda_1+\lambda_2$ make each component stationary on its own. They do not bound the variance, because the long-term component feeds on the shocks of the short-term one. The returns are covariance stationary when the persistence
+
+$$
+\Gamma=\lambda_2\phi+\lambda_1\phi_4\,\frac1m\sum_{j=1}^{m}\phi^{j-1}\ \ \text{(rolling)},\qquad
+\Gamma=\phi^{m-1}(\lambda_2\phi+\lambda_1\phi_4)\ \ \text{(block)},
+$$
+
+is below one, with $\phi_4=\alpha E[z^4]+\gamma E[z^4I(z<0)]+\beta$. `result.persistence` is $\Gamma$. Because $\Gamma$ contains the fourth moment of the innovations, a Student-t or skewed-t density with `eta` of 1/4 or more makes it infinite whenever $\lambda_1>0$. This is the condition of the paper's Theorem 1. The authors' MATLAB toolbox subtracts the window term in $\Gamma$ instead of adding it, and reports 0.778 at their S&P 500 estimates, where the formula above gives 0.834. At a point where the subtracted value is below one and the formula above exceeds one, a simulated variance grows without bound.
+
+Variance forecasts are exact at every horizon, and `unconditional_variance` is the exact $E[h_t]$; with blocks it is the average over the positions in a block. At $\lambda_1=\lambda_2=0$ the model is GJR-GARCH(1,1) with $\omega=\lambda_0(1-\phi)$, and $m$ and the window then have no effect. Model selection therefore does not test MF2-GARCH down to GJR-GARCH. Unlike the other components, MF2-GARCH has fixed orders and no `up_to`; list `MF2GARCH(m)` itself in a [search](../selection.md).
+
 ## Variance regressors
 
 Regressors $z_t$ passed as `x={"volatility": Z}` enter each recursion beside its intercept, $\omega+\delta^{\mathsf T}z_t$, in the equation the recursion is written in:
@@ -183,11 +252,11 @@ Both models respond more to negative residuals than to positive ones of the same
 
 The `stationarity` argument is part of the model, because it sets which parameter values the likelihood is maximized over:
 
-| Declaration | GARCH, GJR-GARCH and APARCH | EGARCH |
-| --- | --- | --- |
-| `"covariance"` (default) | Persistence $P<1$, and $\delta\eta<1$ for APARCH with a t density | Stable beta polynomial |
-| `"integrated"` | Persistence $P\le1$, and $\delta\eta<1$ for APARCH with a t density | Not available |
-| `"none"` | Only the positivity conditions | Any finite coefficients |
+| Declaration | GARCH, GJR-GARCH and APARCH | EGARCH | MF2-GARCH |
+| --- | --- | --- | --- |
+| `"covariance"` (default) | Persistence $P<1$, and $\delta\eta<1$ for APARCH with a t density | Stable beta polynomial | $\phi<1$, $\lambda_1+\lambda_2<1$ and $\Gamma<1$ |
+| `"integrated"` | Persistence $P\le1$, and $\delta\eta<1$ for APARCH with a t density | Not available | $\phi<1$, $\lambda_1+\lambda_2<1$ and $\Gamma\le1$ |
+| `"none"` | Only the positivity conditions | Any finite coefficients | $\phi<1$ and $\lambda_1+\lambda_2<1$ |
 
 ```python
 from scivol import GARCH, GJRGARCH, EGARCH, StudentT, SkewT
@@ -197,10 +266,10 @@ unrestricted = GJRGARCH(1, 1, stationarity="none") + SkewT()
 unrestricted_log_variance = EGARCH(1, 1, stationarity="none")
 ```
 
-`"integrated"` allows persistence up to and including one, and estimates it; to fix persistence at one, as in the integrated GARCH model of [Engle and Bollerslev (1986)](../references.md#engle-bollerslev-1986), you would impose the restriction on the parameters yourself. Under the default declaration an estimate at persistence one is reported with the status `at_excluded_boundary`, as shown under [estimation](../estimation.md#what-success-means). Outside the covariance-stationary domain, `unconditional_variance` is `inf` for GARCH, GJR-GARCH and APARCH and NaN for an EGARCH model whose beta polynomial is unstable, and `simulate` refuses parameters for which no stationary starting point exists.
+`"integrated"` allows persistence up to and including one, and estimates it; to fix persistence at one, as in the integrated GARCH model of [Engle and Bollerslev (1986)](../references.md#engle-bollerslev-1986), you would impose the restriction on the parameters yourself. Under the default declaration an estimate at persistence one is reported with the status `at_excluded_boundary`, as shown under [estimation](../estimation.md#what-success-means). Outside the covariance-stationary domain, `unconditional_variance` is `inf` for GARCH, GJR-GARCH, APARCH and MF2-GARCH and NaN for an EGARCH model whose beta polynomial is unstable, and `simulate` refuses parameters for which no stationary starting point exists.
 
 ## Initialization and kinks
 
-Every dynamic model starts its first scored variance at the mean square described in [mean models](mean.md#sample-and-initialization), and residuals before the sample are zero. For GARCH, GJR-GARCH and APARCH the missing variance lags are zero as well, while EGARCH sets missing log-variance lags to the logarithm of the starting value.
+Every dynamic model starts its first scored variance at the mean square described in [mean models](mean.md#sample-and-initialization), and residuals before the sample are zero. For GARCH, GJR-GARCH and APARCH the missing variance lags are zero as well, while EGARCH sets missing log-variance lags to the logarithm of the starting value. MF2-GARCH starts its long-term component at its stationary level $\lambda_0/(1-\lambda_1-\lambda_2)$, fills the window with that level and sets $g_0$ so that the first variance equals the starting value.
 
 With an estimated mean, a residual can pass through exactly zero as the mean parameters change. EGARCH's absolute value then makes the likelihood non-differentiable at that point, APARCH with $\delta\le1$ has a cusp there, and Hansen's skewed t has no second derivative at the point where its two halves join. [Estimation](../estimation.md#likelihood-kinks) explains how scivol fits and reports such points.

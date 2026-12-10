@@ -33,6 +33,10 @@
 // work.weights and accumulate_second() then adds sum_t c_t d2h_t to the Hessian
 // by the adjoint recursion (see GarchVolatility).
 //
+// A recursion whose variance is a product of components (MF2) declares
+// `components`, their count: each step writes row t of work.components, whose
+// rows it also reads back as its state.
+//
 // Coupled recursions (a mean model is present) differentiate through the past
 // residuals as well, using d e_k / d(mean) and d2 e_k / d(mean)^2 from the mean
 // rings. With the variance in the mean (feedback) the residuals move with every
@@ -56,6 +60,7 @@ struct VolatilityWork {
     double* h;            // variance path (n)
     double* state;        // the recursion's natural state path, if it differs from h (n)
     double* scale;        // h^(-1/2) path (n), kept by recursions that reuse it (EGARCH)
+    double* components = nullptr;  // n x `components` paths of a multiplicative recursion (MF2)
     double* first_ring;   // slots * width
     double* second_ring;  // slots * packed(width)
     double* d;            // current first sensitivities (width)

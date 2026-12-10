@@ -111,6 +111,8 @@ Model::Model(const ModelSpec& spec) : spec_(spec)
 {
     const detail::VolatilityFamily& family = detail::volatility_family(spec.volatility);
     family.validate(spec);
+    require(spec.window == 0 || !family.component_names().empty(),
+            "a window belongs to a long-term component; this volatility family has none");
     require(spec.p <= Layout::max_order && spec.q <= Layout::max_order, "orders p and q must be at most 8");
     const MeanSpec& mean = spec.mean;
     require(mean.ar <= Layout::max_order && mean.ma <= Layout::max_order, "AR and MA orders must be at most 8");
@@ -343,7 +345,7 @@ bool Model::feasible(std::span<const double> theta, std::span<const char> fixed)
     }
     if (!layout.family->persistence_condition(spec_)) return true;
     double persistence = 0.0;
-    if (!layout.persistence(theta.data(), 0, persistence, nullptr)) return false;
+    if (!layout.family->persistence(layout, theta.data(), 0, persistence, nullptr)) return false;
     return spec_.stationarity == Stationarity::integrated ? persistence <= 1.0 : persistence < 1.0;
 }
 
@@ -486,7 +488,7 @@ void Model::constraints(std::span<const double> theta, std::span<double> values,
     if (layout.family->persistence_condition(spec_)) {
         double* persistence_row = jacobian.data() + row * d;
         double persistence = 0.0;
-        if (layout.persistence(theta.data(), 1, persistence, persistence_row)) {
+        if (layout.family->persistence(layout, theta.data(), 1, persistence, persistence_row)) {
             const double limit = spec_.stationarity == Stationarity::integrated
                 ? 1.0 : detail::SimplexChart::limit(layout.simplex_count);
             values[row] = limit - persistence;
@@ -531,7 +533,7 @@ std::vector<double> Model::start(const Sample& sample) const
             double total = 0.0;
             for (std::size_t t = 0; t < rows; ++t) total += sample.variance_design[t * kv + j];
             const double average = total / static_cast<double>(rows);
-            const double share = 0.05 * theta[layout.volatility] / static_cast<double>(kv);
+            const double share = 0.05 * theta[layout.volatility + layout.family->intercept(layout)] / static_cast<double>(kv);
             theta[layout.vexog + j] = average > 0.0 ? share / average : share;
         }
     }
@@ -580,7 +582,7 @@ ModelCapabilities Model::capabilities() const noexcept
 {
     const detail::VolatilityFamily& family = detail::volatility_family(spec_.volatility);
     ModelCapabilities c;
-    c.chart_covers_domain = spec_.mean.har.empty();
+    c.chart_covers_domain = spec_.mean.har.empty() && family.chart_covers_domain(spec_);
     c.density_free_recursion = family.density_free_recursion();
     c.likelihood_can_have_gradient_kinks = spec_.mean.width() != 0
         && (family.residual_kinks() || detail::density_family(spec_.density).residual_kinks());
@@ -603,6 +605,11 @@ double Model::residual_kink_order(std::span<const double> theta, std::size_t fut
     return l.family->residual_kink_order(l, theta.data(), future);
 }
 
+std::vector<std::string> Model::component_names() const
+{
+    return detail::volatility_family(spec_.volatility).component_names();
+}
+
 double Model::persistence(std::span<const double> theta) const
 {
     check_size(theta, dimension());
@@ -616,10 +623,10 @@ bool Model::on_persistence_face(std::span<const double> theta) const
     const Layout layout(spec_);
     if (!layout.family->persistence_condition(spec_)) return false;
     double persistence = 0.0;
-    if (!layout.persistence(theta.data(), 0, persistence, nullptr)) return false;
+    if (!layout.family->persistence(layout, theta.data(), 0, persistence, nullptr)) return false;
     const double limit = spec_.stationarity == Stationarity::integrated
         ? 1.0 : detail::SimplexChart::limit(layout.simplex_count);
-    return limit - persistence <= optimize::active_constraint;
+    return std::isfinite(persistence) && limit - persistence <= optimize::active_constraint;
 }
 
 double Model::unconditional_variance(std::span<const double> theta) const

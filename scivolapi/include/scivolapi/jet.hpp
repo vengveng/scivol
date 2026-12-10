@@ -33,6 +33,8 @@ struct Paths {
     std::span<double> residual;
     std::span<double> variance;
     std::span<double> innovation;
+    // Rows x Model::component_names().size(), row-major; optional (left empty, not written).
+    std::span<double> components;
 };
 
 // Capacity is scored rows (rows/values/weights), rows * dimension (normals),

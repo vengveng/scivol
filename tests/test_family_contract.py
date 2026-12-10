@@ -8,6 +8,7 @@ finite-difference check below is only a coarse smoke test of the wiring.
 
 from __future__ import annotations
 
+import inspect
 import itertools
 
 import numpy as np
@@ -38,16 +39,27 @@ def subclasses(cls):
 
 
 def native(mean: str, volatility: str, density: str, stationarity: str = "covariance", p: int = 1, q: int = 1):
+    """The kind's Python component with its default settings (and orders p, q where it takes them)
+    declares the volatility, so settings beyond the orders (MF2's window) are the component's."""
     spec = api.ModelSpec()
     if mean == "arma":
         spec.mean.constant, spec.mean.ar, spec.mean.ma = True, 1, 1
     elif mean == "arx":
         spec.mean.constant, spec.mean.ar, spec.mean.exog = True, 1, ["x[1]"]
-    spec.volatility = getattr(api.VolatilityKind, volatility)
-    spec.p, spec.q = (0, 0) if volatility == "constant" else (p, q)
-    spec.stationarity = getattr(api.Stationarity, stationarity)
+    if volatility == "constant":
+        spec.volatility, spec.p, spec.q = api.VolatilityKind.constant, 0, 0
+    else:
+        component = COMPONENTS[volatility]
+        orders = (p, q) if "p" in inspect.signature(component.__init__).parameters else ()
+        try:
+            component(*orders, stationarity=stationarity).declare(spec, ())
+        except ValueError as exc:  # a declaration the family does not admit
+            pytest.skip(str(exc))
     spec.density = getattr(api.DensityKind, density)
     return spec
+
+
+COMPONENTS = {c.kind: c for c in subclasses(VolatilityComponent) if hasattr(c, "kind")}
 
 
 def model_or_skip(spec) -> api.Model:

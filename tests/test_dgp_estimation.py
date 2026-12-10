@@ -3067,5 +3067,78 @@ def test_declared_stationarity_decides_where_the_level_shift_maximum_lies():
     assert fits["none"].log_likelihood > fits["integrated"].log_likelihood
     assert fits["integrated"].log_likelihood == pytest.approx(fits["covariance"].log_likelihood, abs=1e-8)
 
+
+def simulate_mf2(n, alpha, gamma, beta, lambda0, lambda1, lambda2, m, *, block=False, nu=None, mu=0.0, ar=0.0,
+                 seed=0, burn=3000):
+    """MF2-GARCH (Conrad and Engle 2025) with a GJR(1,1) short-term component
+    g (unit mean, symmetric innovations) and a long-term component tau driven
+    by the mean of e^2 / g over the last m rows (rolling) or the previous block
+    of m rows (block); y_t = mu + ar y_{t-1} + sqrt(g_t tau_t) z_t."""
+    rng = np.random.default_rng(seed)
+    total = n + burn
+    z = rng.standard_normal(total) if nu is None else rng.standard_t(nu, total) * np.sqrt((nu - 2) / nu)
+    phi = alpha + gamma / 2 + beta
+    tau = lambda0 / (1 - lambda1 - lambda2)
+    g, window = 1.0, [tau] * m  # window[0] is the latest e^2 / g
+    y, e = np.zeros(total), 0.0
+    for t in range(total):
+        if t > 0:
+            window = [e * e / g] + window[:-1]
+            if not block or t % m == 0:
+                tau = lambda0 + lambda1 * np.mean(window) + lambda2 * tau
+            g = 1 - phi + (alpha + gamma * (e < 0)) * e * e / previous_tau + beta * g
+        previous_tau = tau
+        e = np.sqrt(g * tau) * z[t]
+        y[t] = mu + ar * (y[t - 1] if t else 0.0) + e
+    return y[burn:]
+
+
+MF2_TRUE = {"alpha": 0.01, "gamma": 0.14, "beta": 0.84, "lambda0": 0.04, "lambda1": 0.16, "lambda2": 0.80}
+
+
+class TestMF2GARCH:
+    """DGP recovery for MF2-GARCH: the components' persistences and the long-term loadings."""
+
+    @pytest.fixture(scope="class", params=[False, True], ids=["rolling", "block"])
+    def result(self, request):
+        from scivol import MF2GARCH, Normal
+
+        block = request.param
+        data = simulate_mf2(N_OBS, *MF2_TRUE.values(), 21, block=block, seed=7)
+        return (MF2GARCH(21, window="block" if block else "rolling") + Normal()).fit(data)
+
+    def test_convergence(self, result) -> None:
+        assert result.success
+        assert list(result.params.index) == list(MF2_TRUE)
+        assert "z" not in result.fit_info.optimization_space.split("+")  # Gamma < 1 is not charted in z
+
+    def test_parameter_recovery(self, result) -> None:
+        true, fitted = MF2_TRUE, result.params
+        phi = lambda p: p["alpha"] + p["gamma"] / 2 + p["beta"]
+        assert abs(phi(fitted) - phi(true)) < 0.03
+        assert abs(fitted["gamma"] - true["gamma"]) < 0.05
+        assert abs(fitted["lambda1"] + fitted["lambda2"] - true["lambda1"] - true["lambda2"]) < 0.05
+        assert abs(fitted["lambda1"] - true["lambda1"]) < 0.10
+        level = fitted["lambda0"] / (1 - fitted["lambda1"] - fitted["lambda2"])
+        assert level == pytest.approx(true["lambda0"] / (1 - true["lambda1"] - true["lambda2"]), rel=0.3)
+
+    def test_components_multiply_to_the_variance(self, result) -> None:
+        components = result.components
+        assert list(components.columns) == ["short_term", "long_term"]
+        np.testing.assert_allclose(components.prod(axis=1).to_numpy()[1:], np.asarray(result.sigma2)[1:], rtol=1e-13)
+        assert np.mean(components["short_term"]) == pytest.approx(1.0, abs=0.1)
+
+
+def test_mf2_with_a_mean_and_student_t_recovers_the_mean():
+    from scivol import ARMA, MF2GARCH, StudentT
+
+    data = simulate_mf2(N_OBS, *MF2_TRUE.values(), 21, nu=8.0, mu=0.05, ar=0.1, seed=11)
+    fitted = (ARMA(1, 0) + MF2GARCH(21) + StudentT()).fit(data)
+    assert fitted.success
+    assert fitted.params["const"] == pytest.approx(0.05 * 0.9 / 0.9, abs=0.03)
+    assert fitted.params["ar[1]"] == pytest.approx(0.1, abs=0.04)
+    assert 1 / fitted.params["eta"] == pytest.approx(8.0, rel=0.35)
+    assert 0.0 < fitted.persistence < 1.0
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v", "--tb=short"])

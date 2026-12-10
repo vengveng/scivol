@@ -10,6 +10,7 @@ from ..roles import Role
 from .base import Component, native_check
 
 STATIONARITY = ("covariance", "integrated", "none")
+WINDOWS = ("rolling", "block")
 
 
 class VolatilityComponent(Component):
@@ -82,3 +83,47 @@ class APARCH(VolatilityComponent):
     """
 
     kind, label = "aparch", "APARCH"
+
+
+class MF2GARCH(VolatilityComponent):
+    """MF2-GARCH (Conrad and Engle 2025): a short-term and a long-term component,
+
+        sigma2_t = g_t tau_t,
+        g_t   = 1 - phi + (alpha + gamma 1(e_{t-1} < 0)) e_{t-1}^2 / tau_{t-1} + beta g_{t-1},
+        tau_t = lambda0 + lambda1 V_{t-1} + lambda2 tau_{t-1},   V_{t-1} = mean of e_{t-j}^2 / g_{t-j}, j = 1..m,
+
+    with phi = alpha + E[z^2 1(z < 0)] gamma + beta, so that E[g] = 1. The
+    window is the last m rows ("rolling", the paper's MF2-GARCH-rw-m) or
+    non-overlapping blocks of m rows over which tau is constant ("block").
+    Variance regressors add to lambda0. `stationarity` "covariance" requires
+    the returns to be covariance stationary (persistence Gamma < 1), "none"
+    only the components' own conditions.
+    """
+
+    kind, label = "mf2", "MF2-GARCH"
+
+    def __init__(self, m: int = 63, window: str = "rolling", stationarity: str = "covariance"):
+        if type(m) is not int or m < 1:
+            raise ValueError(f"{self.label} window length m must be a positive integer.")
+        if window not in WINDOWS:
+            raise ValueError(f"{self.label} window must be one of {', '.join(map(repr, WINDOWS))}.")
+        self.m, self.window = m, window
+        super().__init__(1, 1, stationarity)
+
+    @classmethod
+    def up_to(cls, *args, **kwargs):
+        raise TypeError(f"{cls.label} has fixed orders; list MF2GARCH(m) itself in a search.")
+
+    @property
+    def signature(self) -> str:
+        settings = [str(self.m)]
+        if self.window != "rolling":
+            settings.append(self.window)
+        if self.stationarity != "covariance":
+            settings.append(self.stationarity)
+        return f"{self.label}({','.join(settings)})"
+
+    def declare(self, native: api.ModelSpec, regressors: Sequence[str]) -> None:
+        super().declare(native, regressors)
+        native.window = self.m
+        native.window_kind = getattr(api.Window, self.window)

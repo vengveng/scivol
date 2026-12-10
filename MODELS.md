@@ -20,6 +20,7 @@ the bounds and constraints (theta coordinates) and by the coordinate charts
 | `GARCH(p, q)` | `omega, alpha[1..p], beta[1..q]` | `omega > 0`, `alpha, beta >= 0`, `sum alpha + sum beta < 1` |
 | `GJRGARCH(p, q)` | `omega, alpha, gamma, beta` | `omega > 0`, `alpha >= 0`, `alpha + gamma >= 0`, `beta >= 0`, `sum alpha + kappa sum gamma + sum beta < 1` with `kappa = E[z^2 1(z<0)]` |
 | `EGARCH(p, q)` | `omega, alpha, gamma, beta` | `1 - sum beta_j L^j` stable |
+| `MF2GARCH(m, window)` | `alpha, gamma, beta, lambda0, lambda1, lambda2` | `alpha, beta, lambda1, lambda2 >= 0`, `alpha + gamma >= 0`, `lambda0 > 0`, `phi = alpha + kappa gamma + beta < 1`, `lambda1 + lambda2 < 1`, `Gamma < 1` (below) |
 | `APARCH(p, q)` | `omega, alpha, gamma, beta, delta` | `omega > 0`, `alpha, beta >= 0`, `abs(gamma) < 1`, `delta > 0`, `sum alpha_i E[(abs(z) - gamma_i z)^delta] + sum beta < 1` |
 | `Normal()` | none | |
 | `StudentT()` | `eta` | `0 <= eta < 1/2` |
@@ -31,9 +32,10 @@ the bounds and constraints (theta coordinates) and by the coordinate charts
 | `VarianceGamma()` | `rho, lambda` | `abs(rho) < 1`, `lambda > 3/2` |
 
 Variance regressors (`x={"volatility": Z}`) add `delta' z_t` to the
-recursion's intercept (in `h`, `log h` for EGARCH, `sigma^delta` for APARCH);
+recursion's intercept (in `h`, `log h` for EGARCH, `sigma^delta` for APARCH,
+`lambda0` of the long-term component for MF2);
 their coefficients, named by the columns, end the volatility block (after
-`delta` in APARCH). GARCH, GJR and APARCH require `delta_k >= 0` and
+`delta` in APARCH). GARCH, GJR, APARCH and MF2 require `delta_k >= 0` and
 nonnegative regressors, checked on the data; EGARCH's are free. At most 16.
 Compiled orders do not take them.
 
@@ -53,6 +55,39 @@ most 8 for `p`, `q` and the AR and MA parts; HAR windows at most 256.
 For APARCH with StudentT or SkewT, the power moment also requires
 `delta * eta < 1`; this constraint is inactive at `eta = 0`.
 
+MF2-GARCH (Conrad and Engle 2025) has `h_t = g_t tau_t`:
+
+```text
+g_t   = 1 - phi + (alpha + gamma 1(e_{t-1} < 0)) e_{t-1}^2 / tau_{t-1} + beta g_{t-1}
+tau_t = lambda0 + delta' z_t + lambda1 V_{t-1} + lambda2 tau_{t-1}
+V_{t-1} = (1/m) sum_{j=1..m} e_{t-j}^2 / g_{t-j}
+```
+
+`m` (1 to 2520) and `window` are settings (`ModelSpec::window`,
+`window_kind`), not parameters; `p = q = 1` is fixed. `"rolling"` updates tau
+every row; `"block"` only on scored rows `t` with `t % m == 0`, `t >= m`,
+holding it within a block. The persistence is
+
+```text
+rolling  Gamma = lambda2 phi + lambda1 phi4 S / m,   S = sum_{j=1..m} phi^(j-1)
+block    Gamma = phi^(m-1) (lambda2 phi + lambda1 phi4)
+phi4     = alpha E[z^4] + gamma E[z^4 1(z<0)] + beta
+```
+
+the sum of the coefficients of the recursion for `E[g_t tau_t]` (rolling: an
+AR(m) with nonnegative coefficients; block: one step per block). A divergent
+fourth moment makes it infinite when `lambda1 > 0` and `alpha` or `gamma` is
+nonzero. This is the paper's Theorem 1; the authors' MATLAB toolbox subtracts the window term instead of adding
+it (0.778 instead of 0.834 at their S&P 500 estimates); simulation confirms the
+sign above. `phi < 1` and `lambda1 + lambda2 < 1` hold under every
+declaration. Pre-sample: `tau_0 = L_0 / (1 - lambda1 - lambda2)`, the window
+filled with `tau_0`, `g_0 = seed / tau_0`. At `lambda1 = lambda2 = 0` the model
+is GJR(1,1) with `omega = lambda0 (1 - phi)` and lambda2 unidentified; the map
+is nonlinear, so no restriction to GJR is declared. The z charts do not cover
+the domain, so automatic fits use theta coordinates. `Model::component_names()`
+names the factors (`short_term`, `long_term`); jets and filtered paths return
+them per row as `components` (n x K, K = 0 for single recursions).
+
 The likelihood is defined on a wider region than the domain where it is
 estimated: GARCH, GJR-GARCH and APARCH are defined at `omega = 0` while the
 variance stays positive. `FitOptions::fixed` holds entries at given values in
@@ -66,11 +101,11 @@ more tested direction for `restriction_test`.
 The volatility domains above are the default `stationarity="covariance"`.
 Each volatility component can declare another:
 
-| `stationarity` | GARCH, GJR, APARCH | EGARCH |
+| `stationarity` | GARCH, GJR, APARCH, MF2 | EGARCH |
 |---|---|---|
 | `"covariance"` (default) | persistence `< 1` | stable beta polynomial |
 | `"integrated"` | persistence `<= 1` (IGARCH admitted) | not available |
-| `"none"` | positivity only; no persistence or power-moment condition | any finite beta |
+| `"none"` | positivity only; no persistence or power-moment condition (MF2 keeps `phi < 1`, `lambda1 + lambda2 < 1`) | any finite beta |
 
 Under `"integrated"`, persistence one is a closed face of the domain. Under
 `"none"`, the z chart takes the persistence contributions on the orthant,
@@ -283,7 +318,7 @@ from the persistence of the lags actually present.
 | | Exact | Simulated |
 |---|---|---|
 | Mean and its variance (psi weights) | every horizon; one step with `in_mean` | beyond one step with `in_mean`: `E m`, `E h + Var m` over the paths' conditional means |
-| GARCH, GJR variance | every horizon | |
+| GARCH, GJR, MF2 variance | every horizon (MF2: recursions in `E g`, `E tau`, `E[g tau]`) | |
 | EGARCH variance | every horizon, through E exp(a abs(z) + b z); Student-t and skew-t permit positive tail exponential moments only at `eta = 0` | |
 | APARCH variance | one step | beyond one step |
 | Quantiles | one step | beyond one step |
@@ -302,6 +337,11 @@ NaN. `RegARMA` returns the intercept. Variance regressors make
 
 - Constant variance: `sigma2`.
 - GARCH/GJR: `omega / (1 - persistence)`, with GJR's density-weighted persistence.
+- MF2, rolling: `E tau = lambda0 / (1 - lambda1 - lambda2)` and
+  `E[g tau] = (lambda0 + E tau (lambda2 (1 - phi) + (lambda1/m) sum_{j=1..m} (1 - phi^j))) / (1 - Gamma)`.
+  Block: the same recursion over one block gives `M = E[g tau]` at block
+  starts; `E[h]` is the average over the block's positions of
+  `(1 - phi^i) E tau + phi^i M`. Infinite when `Gamma >= 1`.
 - APARCH: the same expression at exactly `delta = 2`, with weights
   `E[(|z| - gamma_i z)^2]`. This is the GJR-equivalent variance. At other
   powers the exact variance is unavailable and the method returns NaN.

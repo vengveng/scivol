@@ -71,6 +71,10 @@ The papers and books cited throughout these pages, in alphabetical order by auth
 
 - Christoffersen, Peter F. (1998). "Evaluating interval forecasts." *International Economic Review*, **39**(4), 841–862. DOI: [10.2307/2527341](https://doi.org/10.2307/2527341).
 
+<a id="conrad-engle-2025"></a>
+
+- Conrad, Christian, and Engle, Robert F. (2025). "Modelling volatility cycles: The MF2-GARCH model." *Journal of Applied Econometrics*, **40**(4), 438–454. DOI: [10.1002/jae.3118](https://doi.org/10.1002/jae.3118).
+
 <a id="corsi-2009"></a>
 
 - Corsi, Fulvio (2009). "A simple approximate long-memory model of realized volatility." *Journal of Financial Econometrics*, **7**(2), 174–196. DOI: [10.1093/jjfinec/nbp001](https://doi.org/10.1093/jjfinec/nbp001).

@@ -363,6 +363,15 @@ class EstimationResult:
         return self._sigma2
 
     @property
+    def components(self) -> pd.DataFrame:
+        """The conditional variance's multiplicative components, one column each,
+        whose product is sigma2 (MF2-GARCH: short_term g and long_term tau).
+        No columns for a model with a single variance recursion."""
+        filtered = self._get_filtered_state()
+        index = self._index if self._index is not None else pd.RangeIndex(len(filtered.components))
+        return pd.DataFrame(filtered.components.copy(), index=index, columns=list(filtered.component_names))
+
+    @property
     def resid(self) -> Optional[Union[NDArray[np.float64], Any]]:
         """Residual series implied by the stored parameters."""
         resid = getattr(self, "_resid", None)

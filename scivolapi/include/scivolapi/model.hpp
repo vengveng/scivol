@@ -13,13 +13,21 @@
 namespace scivolapi {
 
 // constant: h_t = sigma2, the mean model alone (p = q = 0).
-enum class VolatilityKind { garch, gjr, egarch, aparch, constant };
+// mf2: MF2-GARCH (Conrad and Engle 2025), h_t = g_t tau_t with a GJR(1,1)
+// short-term component g and a long-term component tau driven by an average
+// of g-standardized squared residuals over a window of `window` rows.
+enum class VolatilityKind { garch, gjr, egarch, aparch, constant, mf2 };
+// How a long-term component averages over its window: a rolling window of
+// the last m rows, updated every row, or non-overlapping blocks of m rows,
+// the component constant within a block.
+enum class Window { rolling, block };
 // The declared stationarity domain of the variance recursion.
 //   covariance  GARCH, GJR, APARCH persistence < 1; EGARCH a stable beta
-//               polynomial (the textbook domains, the default);
-//   integrated  GARCH, GJR, APARCH persistence <= 1 (IGARCH admitted);
+//               polynomial; MF2 Gamma < 1 (the textbook domains, the default);
+//   integrated  GARCH, GJR, APARCH, MF2 persistence <= 1 (IGARCH admitted);
 //   none        no stationarity condition: positivity only (GARCH, GJR,
-//               APARCH), any finite beta (EGARCH).
+//               APARCH; MF2 keeps its components' own conditions), any
+//               finite beta (EGARCH).
 enum class Stationarity { covariance, integrated, none };
 enum class DensityKind {
     normal,
@@ -112,6 +120,9 @@ struct ModelSpec {
     Stationarity stationarity = Stationarity::covariance;
     DensityKind density = DensityKind::normal;
     std::vector<std::string> variance_exog;  // variance regressor names, in column order
+    // The long-term component's window (MF2): m rows, zero for families without one.
+    std::size_t window = 0;
+    Window window_kind = Window::rolling;
     bool operator==(const ModelSpec&) const = default;
 
     // Every regressor the model takes, in the column order of its x: the
@@ -221,6 +232,10 @@ public:
     [[nodiscard]] const ModelSpec& spec() const noexcept { return spec_; }
     [[nodiscard]] std::size_t dimension() const noexcept { return names_.size(); }
     [[nodiscard]] const std::vector<std::string>& parameter_names() const noexcept { return names_; }
+    // The variance's multiplicative components, when the family has several
+    // (MF2: "short_term", "long_term"), whose product is the variance; Jet
+    // paths report each one's path. Empty for a single recursion.
+    [[nodiscard]] std::vector<std::string> component_names() const;
 
     // Sample plan for y and, with exogenous regressors, x (rows x spec().columns(),
     // row-major, aligned with y: the mean's columns, then the variance's).

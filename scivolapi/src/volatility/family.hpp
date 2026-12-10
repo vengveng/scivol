@@ -37,12 +37,13 @@ struct ConstraintRow {
 };
 
 // The filtered recursion a variance forecast starts from: rows [0, observed)
-// of the residuals, variances and the recursion's state paths, and the
-// filter's variance for the first forecast row.
+// of the residuals, variances and the recursion's state paths, the
+// components' paths (rows [0, observed], the first forecast row included,
+// row-major) and the filter's variance for the first forecast row.
 // With variance regressors, `regressors` holds delta' z of each forecast row
 // (empty without them), which adds to the intercept of that row's state.
 struct FilteredPaths {
-    std::span<const double> e, h, state;
+    std::span<const double> e, h, state, components;
     std::size_t observed = 0;
     double next_variance = 0.0;
     std::span<const double> regressors;
@@ -56,9 +57,10 @@ struct FilteredPaths {
 //
 // Variance regressors: the block ends with their coefficients (size() counts
 // them, names() leaves them to the Model, which names them after the
-// regressors). Each family's state equation has its intercept at block[0] and
-// adds delta' z_t to it, so the generic code can treat omega + delta' z as the
-// intercept of a row (simulation starts, forecasts).
+// regressors). Each family's state equation adds delta' z_t to its intercept
+// (block entry intercept(), omega at block[0] for most), so the generic code
+// can treat intercept + delta' z as the intercept of a row (simulation
+// starts, forecasts).
 // Pure virtual members are the questions every family must answer; the
 // defaults describe a recursion with no simplex weights, no extra
 // constraints, smooth residual terms and closed-form forecasts at every
@@ -69,9 +71,20 @@ public:
 
     // The Python component's name ("GARCH"), or null for constant variance.
     [[nodiscard]] virtual const char* component() const noexcept = 0;
-    // Throws std::invalid_argument for orders or a stationarity declaration
-    // the family does not admit.
+    // Throws std::invalid_argument for orders, a window or a stationarity
+    // declaration the family does not admit.
     virtual void validate(const ModelSpec& spec) const = 0;
+    // Whether the Python component takes the orders (p, q) as its arguments
+    // (MF2's orders are fixed; its component takes the window instead).
+    [[nodiscard]] virtual bool takes_orders() const noexcept { return true; }
+    // The multiplicative components of the variance (see Model::component_names).
+    [[nodiscard]] virtual std::vector<std::string> component_names() const { return {}; }
+    // Block entry of the intercept that variance regressors add to.
+    [[nodiscard]] virtual std::size_t intercept(const Layout&) const noexcept { return 0; }
+    // Whether the charts cover the declared domain: false where it needs
+    // constraints the z charts do not represent (MF2's Gamma < 1), so the
+    // automatic coordinate path is theta.
+    [[nodiscard]] virtual bool chart_covers_domain(const ModelSpec&) const noexcept { return true; }
     [[nodiscard]] virtual std::size_t size(const ModelSpec& spec) const noexcept = 0;
     // Names of the block's entries before the regressor coefficients.
     virtual void names(const ModelSpec& spec, std::string* names) const = 0;
@@ -105,8 +118,13 @@ public:
     // Whether the declared stationarity bounds the simplex persistence
     // (persistence < 1, or <= 1 when integrated).
     [[nodiscard]] virtual bool persistence_condition(const ModelSpec& spec) const noexcept = 0;
-    // The persistence the stationarity condition bounds by one.
-    [[nodiscard]] virtual double persistence(const Layout& layout, const double* theta) const noexcept;
+    // The persistence the stationarity condition bounds by one, and with
+    // order >= 1 its gradient over theta (dimension entries, overwritten);
+    // false where it is not available (a moment it needs does not exist).
+    // The default is the simplex's (Layout::persistence).
+    [[nodiscard]] virtual bool persistence(const Layout& layout, const double* theta, int order, double& value,
+                                           double* gradient) const noexcept;
+    [[nodiscard]] double persistence(const Layout& layout, const double* theta) const noexcept;
     // Constraint rows beyond the stable blocks and the persistence condition.
     virtual void constraint_rows(const ModelSpec&, std::vector<ConstraintRow>&) const {}
     // Their values and Jacobian rows (row-major, dimension columns, zeroed).

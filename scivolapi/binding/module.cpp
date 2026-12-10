@@ -172,20 +172,21 @@ std::span<const double> view(const Matrix& m) { return {m.data(), m.shape(0) * m
 
 // Pickle state of a specification (Models are rebuilt from it).
 using SpecState = std::tuple<bool, std::size_t, std::vector<std::size_t>, std::vector<std::string>, std::size_t, int,
-                             std::size_t, std::size_t, int, int, std::vector<std::string>, int, bool>;
+                             std::size_t, std::size_t, int, int, std::vector<std::string>, int, bool, std::size_t, int>;
 
 SpecState spec_state(const ModelSpec& s)
 {
     return {s.mean.constant, s.mean.ar, s.mean.har, s.mean.exog, s.mean.ma, static_cast<int>(s.volatility), s.p, s.q,
             static_cast<int>(s.density), static_cast<int>(s.stationarity), s.variance_exog,
-            static_cast<int>(s.mean.in_mean), s.mean.arma_errors};
+            static_cast<int>(s.mean.in_mean), s.mean.arma_errors, s.window, static_cast<int>(s.window_kind)};
 }
 
 ModelSpec spec_from(const SpecState& t)
 {
     ModelSpec s;
     std::tie(s.mean.constant, s.mean.ar, s.mean.har, s.mean.exog, s.mean.ma, std::ignore, s.p, s.q, std::ignore,
-             std::ignore, s.variance_exog, std::ignore, s.mean.arma_errors) = t;
+             std::ignore, s.variance_exog, std::ignore, s.mean.arma_errors, s.window, std::ignore) = t;
+    s.window_kind = static_cast<Window>(std::get<14>(t));
     s.mean.in_mean = static_cast<InMean>(std::get<11>(t));
     s.volatility = static_cast<VolatilityKind>(std::get<5>(t));
     s.density = static_cast<DensityKind>(std::get<8>(t));
@@ -197,13 +198,15 @@ nb::dict evaluate(BoundJet& self, const Vector& point, unsigned request, bool in
 {
     const std::size_t d = self.model->dimension(), n = self.sample.scored();
     std::vector<double> g((request & gradient) ? d : 0), h((request & hessian) ? d * d : 0);
+    const std::size_t k = self.model->component_names().size();
+    std::vector<double> c((request & paths) ? n * k : 0);
     std::vector<double> e((request & paths) ? n : 0), v(e.size()), z(e.size()), s((request & scores) ? n * d : 0),
         terms_((request & terms) ? n : 0), lv((request & log_variance_sensitivities) ? n * d : 0),
         re((request & residual_sensitivities) ? n * d : 0);
     JetOutput out;
     out.gradient = g;
     out.hessian = h;
-    out.paths = {e, v, z};
+    out.paths = {e, v, z, c};
     out.scores = s;
     out.terms = terms_;
     out.log_variance_sensitivities = lv;
@@ -225,6 +228,7 @@ nb::dict evaluate(BoundJet& self, const Vector& point, unsigned request, bool in
         result["residual"] = owned_vector(std::move(e));
         result["variance"] = owned_vector(std::move(v));
         result["innovation"] = owned_vector(std::move(z));
+        result["components"] = owned_matrix(std::move(c), n, k);
     }
     if (r.valid & scores) result["scores"] = owned_matrix(std::move(s), n, d);
     if (r.valid & terms) result["terms"] = owned_vector(std::move(terms_));
@@ -331,7 +335,11 @@ NB_MODULE(_scivolapi, m)
         .value("gjr", VolatilityKind::gjr)
         .value("egarch", VolatilityKind::egarch)
         .value("aparch", VolatilityKind::aparch)
-        .value("constant", VolatilityKind::constant);
+        .value("constant", VolatilityKind::constant)
+        .value("mf2", VolatilityKind::mf2);
+    nb::enum_<Window>(m, "Window")
+        .value("rolling", Window::rolling)
+        .value("block", Window::block);
     nb::enum_<Stationarity>(m, "Stationarity")
         .value("covariance", Stationarity::covariance)
         .value("integrated", Stationarity::integrated)
@@ -383,6 +391,8 @@ NB_MODULE(_scivolapi, m)
         .def_rw("stationarity", &ModelSpec::stationarity)
         .def_rw("density", &ModelSpec::density)
         .def_rw("variance_exog", &ModelSpec::variance_exog)
+        .def_rw("window", &ModelSpec::window)
+        .def_rw("window_kind", &ModelSpec::window_kind)
         .def_prop_ro("regressors", &ModelSpec::regressors,
                      "Every regressor the model takes, in the column order of its x: the mean's, then the variance's.")
         .def("__eq__", [](const ModelSpec& a, const ModelSpec& b) { return a == b; });
@@ -393,6 +403,7 @@ NB_MODULE(_scivolapi, m)
         .def("__setstate__", [](Model& self, const SpecState& state) { new (&self) Model(spec_from(state)); })
         .def_prop_ro("dimension", &Model::dimension)
         .def_prop_ro("parameter_names", &Model::parameter_names)
+        .def_prop_ro("component_names", &Model::component_names)
         .def_prop_ro("residual_degrees_of_freedom", &Model::residual_degrees_of_freedom)
         .def("feasible", [](const Model& m, const Vector& theta, std::optional<std::vector<bool>> fixed) {
             std::vector<char> mask;
@@ -874,7 +885,7 @@ NB_MODULE(_scivolapi, m)
                                   nb::tuple(nb::cast(s.mean.exog)), s.mean.ma, static_cast<int>(s.volatility), s.p, s.q,
                                   static_cast<int>(s.density), static_cast<int>(s.stationarity),
                                   nb::tuple(nb::cast(s.variance_exog)), static_cast<int>(s.mean.in_mean),
-                                  s.mean.arma_errors);
+                                  s.mean.arma_errors, s.window, static_cast<int>(s.window_kind));
         })
         .def_prop_ro("constant_variance", &Model::constant_variance)
         .def_prop_ro("components", [](const Model& m) {
@@ -894,11 +905,15 @@ NB_MODULE(_scivolapi, m)
                 const char* mean = s.mean.arma_errors ? "RegARMA" : "ARMA";
                 out.append(nb::make_tuple(mean, nb::make_tuple(s.mean.ar, s.mean.ma), kw));
             }
-            if (const char* vol = detail::volatility_family(s.volatility).component()) {
+            const detail::VolatilityFamily& family = detail::volatility_family(s.volatility);
+            if (const char* vol = family.component()) {
                 nb::dict settings;
                 if (s.stationarity == Stationarity::integrated) settings["stationarity"] = "integrated";
                 if (s.stationarity == Stationarity::none) settings["stationarity"] = "none";
-                out.append(nb::make_tuple(vol, nb::make_tuple(s.p, s.q), settings));
+                if (s.window) settings["m"] = s.window;
+                if (s.window && s.window_kind == Window::block) settings["window"] = "block";
+                out.append(nb::make_tuple(vol, family.takes_orders() ? nb::make_tuple(s.p, s.q) : nb::make_tuple(),
+                                          settings));
             }
             const char* density = detail::density_family(s.density).component();
             out.append(nb::make_tuple(density, nb::tuple(), nb::dict()));

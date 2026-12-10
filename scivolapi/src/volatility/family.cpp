@@ -32,17 +32,25 @@ void VolatilityFamily::contributions(const Layout& layout, const MomentWeight* w
     }
 }
 
+bool VolatilityFamily::persistence(const Layout& layout, const double* theta, int order, double& value,
+                                   double* gradient) const noexcept
+{
+    return layout.persistence(theta, order, value, order >= 1 ? gradient : nullptr);
+}
+
 double VolatilityFamily::persistence(const Layout& layout, const double* theta) const noexcept
 {
+    // Unavailable: NaN, or infinity where the family reports a divergent moment.
     double value = 0.0;
-    return layout.persistence(theta, 0, value, nullptr) ? value : std::numeric_limits<double>::quiet_NaN();
+    if (persistence(layout, theta, 0, value, nullptr)) return value;
+    return value == std::numeric_limits<double>::infinity() ? value : std::numeric_limits<double>::quiet_NaN();
 }
 
 void VolatilityFamily::preserve_level(const Layout& layout, double* theta, double from, double to) const
 {
     // The state's level is (omega + delta' E z) / (1 - persistence).
     const double factor = (1.0 - to) / (1.0 - from);
-    theta[layout.volatility] *= factor;
+    theta[layout.volatility + intercept(layout)] *= factor;
     for (std::size_t k = 0; k < layout.vexog_count; ++k) theta[layout.vexog + k] *= factor;
 }
 
@@ -54,6 +62,7 @@ const VolatilityFamily& volatility_family(VolatilityKind kind) noexcept
     case VolatilityKind::egarch: return egarch_family();
     case VolatilityKind::aparch: return aparch_family();
     case VolatilityKind::constant: return constant_family();
+    case VolatilityKind::mf2: return mf2_family();
     }
     return garch_family();  // unreachable: the switch covers every kind
 }

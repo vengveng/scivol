@@ -9,6 +9,7 @@
 #include "constant.hpp"
 #include "egarch.hpp"
 #include "garch.hpp"
+#include "mf2.hpp"
 
 // The recursion class of each volatility family, for the code that
 // instantiates it per density (the jet, jet_assemble.hpp, and the path
@@ -55,6 +56,12 @@ struct ConstantRecursions {
     static constexpr bool compiled_widths = false, arma11 = false, branches = false;
 };
 
+struct Mf2Recursions {
+    template<class Density, bool Coupled, std::size_t P = runtime, std::size_t Q = runtime, std::size_t M = runtime>
+    using Recursion = Mf2Volatility<Density, Coupled>;
+    static constexpr bool compiled_widths = false, arma11 = false, branches = false;
+};
+
 // Calls visit.template operator()<Recursions>() for the kind's entry.
 template<class Visitor>
 decltype(auto) with_recursions(VolatilityKind kind, Visitor&& visit)
@@ -65,6 +72,7 @@ decltype(auto) with_recursions(VolatilityKind kind, Visitor&& visit)
     case VolatilityKind::egarch: return visit.template operator()<EgarchRecursions>();
     case VolatilityKind::aparch: return visit.template operator()<AparchRecursions>();
     case VolatilityKind::constant: return visit.template operator()<ConstantRecursions>();
+    case VolatilityKind::mf2: return visit.template operator()<Mf2Recursions>();
     }
     return visit.template operator()<GarchRecursions>();  // unreachable: the switch covers every kind
 }

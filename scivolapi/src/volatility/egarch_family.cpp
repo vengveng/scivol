@@ -127,11 +127,17 @@ public:
     bool evaluable(const ModelSpec&, const double*) const noexcept override { return true; }
     bool persistence_condition(const ModelSpec&) const noexcept override { return false; }
 
-    double persistence(const Layout& l, const double* theta) const noexcept override
+    using VolatilityFamily::persistence;
+    bool persistence(const Layout& l, const double* theta, int order, double& value,
+                     double* gradient) const noexcept override
     {
-        double beta = 0.0;
-        for (std::size_t j = 0; j < l.q; ++j) beta += theta[beta_index(l) + j];
-        return beta;
+        value = 0.0;
+        for (std::size_t j = 0; j < l.q; ++j) value += theta[beta_index(l) + j];
+        if (order >= 1) {
+            std::fill_n(gradient, l.dimension, 0.0);
+            for (std::size_t j = 0; j < l.q; ++j) gradient[beta_index(l) + j] = 1.0;
+        }
+        return std::isfinite(value);
     }
 
     // log h starts at its unconditional level with beta summing to 0.9.

@@ -37,6 +37,10 @@ class FilteredState:
     hessian: Optional[NDArray[np.float64]]
     distribution: str
     shapes: dict[str, float]  # the density's shapes by name, fixed and derived ones included
+    # The variance's multiplicative components (rows x names), whose product is
+    # sigma2; no columns for a single recursion.
+    components: NDArray[np.float64]
+    component_names: tuple[str, ...]
 
     @property
     def residual_variance(self) -> NDArray[np.float64]:
@@ -57,6 +61,7 @@ class FilteredState:
             "shapes": dict(self.shapes),
             "score": None if self.score is None else self.score.copy(),
             "hessian": None if self.hessian is None else self.hessian.copy(),
+            "components": dict(zip(self.component_names, self.components.T.copy())),
         }
 
 
@@ -375,6 +380,8 @@ def state(spec: Any, model: "api.Model", jet: "api.Jet", y: NDArray[np.float64],
         hessian=-np.asarray(out["hessian"]) if "hessian" in out else None,
         distribution=distribution,
         shapes=shapes(model, theta),
+        components=np.asarray(out["components"]),
+        component_names=tuple(model.component_names),
     )
 
 

@@ -61,6 +61,8 @@ struct Layout {
     Stationarity stationarity;
     bool orthant = false;  // the simplex charted on the orthant (no stationarity condition)
     std::size_t p = 0, q = 0;
+    std::size_t window = 0;  // a long-term component's window (MF2)
+    Window window_kind = Window::rolling;
     std::size_t mean = 0;                                    // mean entries, from index 0
     std::size_t ar = 0, har = 0, exog = 0, archm = 0, ma = 0;  // mean block starts
     std::size_t volatility = 0;                              // volatility block start
@@ -81,7 +83,8 @@ struct Layout {
 
     explicit Layout(const ModelSpec& spec) noexcept
         : family(&volatility_family(spec.volatility)), density(spec.density), stationarity(spec.stationarity),
-          orthant(spec.stationarity == Stationarity::none), p(spec.p), q(spec.q), mean(spec.mean.width()),
+          orthant(spec.stationarity == Stationarity::none), p(spec.p), q(spec.q), window(spec.window),
+          window_kind(spec.window_kind), mean(spec.mean.width()),
           shape_domain(shape_domains(spec.density))
     {
         const double inf = std::numeric_limits<double>::infinity();

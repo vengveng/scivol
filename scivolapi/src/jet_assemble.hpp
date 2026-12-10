@@ -28,6 +28,7 @@ struct VolatilityShape {
     std::size_t mean = 0;        // residual sensitivities: the mean entries, or `width` with the variance in the mean
     std::size_t mean_slots = 1;  // mean ring slots
     bool adjoint = false;        // per-row history for the adjoint Hessian (GARCH, GJR; linear mean)
+    std::size_t components = 0;  // paths of a multiplicative recursion's components
 };
 
 // The workspace a recursion class needs for a spec. A recursion that may
@@ -47,6 +48,7 @@ VolatilityShape volatility_shape(const ModelSpec& spec) noexcept
     v.mean_slots = std::max(spec.p, spec.mean.ma) + 1u;  // the current row and the lags read back
     if constexpr (requires { Volatility::adjoint_width; })
         v.adjoint = spec.mean.ma == 0 && !feedback && v.width >= Volatility::adjoint_width;
+    if constexpr (requires { Volatility::components; }) v.components = Volatility::components;
     return v;
 }
 
@@ -73,7 +75,7 @@ struct Work {
 inline std::size_t work_size(const Layout& layout, const VolatilityShape& v, std::size_t n)
 {
     const std::size_t w = v.width, pw = packed_size(w), d = layout.dimension;
-    return 5u * n + v.slots * (w + pw) + 2u * (w + pw) + v.mean_slots * (v.mean + packed_size(v.mean))
+    return (5u + v.components) * n + v.slots * (w + pw) + 2u * (w + pw) + v.mean_slots * (v.mean + packed_size(v.mean))
         + 2u * (d + packed_size(d)) + 3u * d * d + 2u * d + (v.adjoint ? n * (w + 1u) : 0u)
         + SecondOrder::size(w, v.mean, layout.shape_count);
 }
@@ -91,6 +93,7 @@ inline Work carve(double* base, const Layout& layout, const VolatilityShape& v, 
     k.vol.h = take(n);
     k.vol.state = take(n);
     k.vol.scale = take(n);
+    k.vol.components = take(n * v.components);
     k.vol.first_ring = take(v.slots * w);
     k.vol.second_ring = take(v.slots * pw);
     k.vol.d = take(w);

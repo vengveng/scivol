@@ -33,8 +33,9 @@ struct PathInput {
 };
 
 // Caller-owned buffers. y holds lags + observed + future rows (the first two
-// parts given); e, e2, h, state hold observed + future rows. The path outputs are
-// paths x future.
+// parts given); e, e2, h, state, scale hold observed + future rows, components
+// (observed + future) x the model's components. The path outputs are paths x
+// future.
 struct PathBuffers {
     double* y;
     double* e;
@@ -42,6 +43,7 @@ struct PathBuffers {
     double* h;
     double* state;
     double* scale;
+    double* components;
     double* path_y;
     double* path_mean;
     double* path_residual;
@@ -65,6 +67,7 @@ PathStatus run_paths(const PathInput& in, PathBuffers& b)
     w.h = b.h;
     w.state = b.state;
     w.scale = b.scale;
+    w.components = b.components;
     Sample seed;
     seed.variance_seed = in.seed;
     const std::size_t columns = in.spec.columns(), kv = in.spec.variance_exog.size(), first = in.spec.mean.exog.size();

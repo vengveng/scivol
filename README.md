@@ -82,7 +82,7 @@ stats.likelihood_ratio(normal, student)            # eta = 0 is on the boundary:
 | Layer | Components |
 | --- | --- |
 | Mean | `ARMA`, `HAR` (each with optional regressors and `in_mean`), `RegARMA`, or zero mean |
-| Volatility | `GARCH`, `GJRGARCH`, `EGARCH`, `APARCH` (each with optional variance regressors), or constant variance |
+| Volatility | `GARCH`, `GJRGARCH`, `EGARCH`, `APARCH`, `MF2GARCH` (each with optional variance regressors), or constant variance |
 | Density | `Normal`, `StudentT`, `SkewT` (Hansen 1994), `GED`, `GeneralizedHyperbolic`, `NormalInverseGaussian`, `Hyperbolic`, `VarianceGamma` |
 | Correlation | `DCC` (Gaussian or Student-t copula), `CCC` |
 

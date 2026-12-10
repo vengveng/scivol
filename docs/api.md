@@ -13,6 +13,7 @@ This page lists the public names of the `scivol` package with their signatures. 
 | `GJRGARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH |
 | `EGARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH |
 | `APARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH; the power `delta` is estimated |
+| `MF2GARCH(m=63, window="rolling", stationarity="covariance")` | volatility | window length `m` from 1 to 2520, `window` `"rolling"` or `"block"`; regressors as GARCH |
 | `Normal()` | density | none |
 | `StudentT()` | density | `eta` |
 | `SkewT()` | density | `eta`, `lam` |
@@ -22,7 +23,7 @@ This page lists the public names of the `scivol` package with their signatures. 
 | `Hyperbolic()` | density | `rho`, `zeta` |
 | `VarianceGamma()` | density | `rho`, `lambda` |
 
-`stationarity` is `"covariance"`, `"integrated"` or `"none"`; EGARCH has no `"integrated"`. The equations, parameter names and domains are on the pages for [mean](models/mean.md), [volatility](models/volatility.md) and [density](models/densities.md) models. For model selection, `ARMA.up_to(p, q=0)`, `RegARMA.up_to(p, q=0)` and the `up_to(p, q, stationarity="covariance")` method of each volatility class declare a largest model; see [model selection](selection.md#declaring-the-candidates).
+`stationarity` is `"covariance"`, `"integrated"` or `"none"`; EGARCH has no `"integrated"`. The equations, parameter names and domains are on the pages for [mean](models/mean.md), [volatility](models/volatility.md) and [density](models/densities.md) models. For model selection, `ARMA.up_to(p, q=0)`, `RegARMA.up_to(p, q=0)` and the `up_to(p, q, stationarity="covariance")` method of each volatility class declare a largest model (`MF2GARCH` has none); see [model selection](selection.md#declaring-the-candidates).
 
 `a + b` combines components into a `CompositeSpec`, in any order of terms. A specification has at most one component per role. Without a density it uses `Normal()`, without a volatility component it has constant variance, and without a mean it has zero mean. Every component also works as a specification on its own, so `GARCH(1, 1).fit(y)` fits GARCH with Normal innovations. `Component` is the base class of all components.
 
@@ -71,6 +72,7 @@ The first five evaluate the model at given parameters: the log-likelihood, its g
 | `std_errors`, `std_errors_robust`, `tvalues`, `pvalues` | Series by parameter name; see [inference](inference.md) |
 | `cov_matrix`, `cov_robust`, `hessian`, `opg` | DataFrames with the parameter names on both axes |
 | `sigma2`, `resid`, `std_resid`, `conditional_mean` | fitted paths over the scored sample, as pandas Series when the data had an index |
+| `components` | the factors of a multiplicative variance, a DataFrame with one column per factor (MF2-GARCH's `short_term` and `long_term`) and none for other models |
 | `param_names` | the model's parameter names, in the order of `params` |
 | `persistence`, `shapes` | the persistence the stationarity condition bounds, and the density's shapes by name, including fixed ones (NIG's `lambda`) and derived ones (the Student-t's `nu`) |
 | `unconditional_mean`, `unconditional_variance` | model moments; `inf` for a divergent moment and NaN when unavailable |
@@ -95,7 +97,7 @@ The first five evaluate the model at given parameters: the log-likelihood, its g
 
 A `FixedResult`, returned by `spec.fix`, has the same attributes and methods, with `method="FIXED"`, `parameter_source="supplied"` and no covariance matrix.
 
-`FilteredState` holds the scored `data`, `mean`, `residuals`, `sigma2`, `std_resid` and `log_likelihood` at given parameters, plus the `score` and `hessian` of the log-likelihood when requested. `ForecastResult` has `mean`, `variance`, `residual_variance` (alias `sigma2`), `volatility` and `residual_volatility`, and the methods `quantile(level)`, `var(level)` and `es(level)`. `SimulationResult` has `data`, `mean`, `residuals`, `sigma2` and `innovations`. `BootstrapResult` has `param_names`, `estimate`, `draws`, `m`, `n`, `replications` and `failures`, the Series `std_errors`, and `intervals(level=0.95)`, a DataFrame with the columns `lower` and `upper`. Each has a `to_dict()` method.
+`FilteredState` holds the scored `data`, `mean`, `residuals`, `sigma2`, `std_resid` and `log_likelihood` at given parameters, plus the `score` and `hessian` of the log-likelihood when requested, and `components` and `component_names` as in `EstimationResult.components`. `ForecastResult` has `mean`, `variance`, `residual_variance` (alias `sigma2`), `volatility` and `residual_volatility`, and the methods `quantile(level)`, `var(level)` and `es(level)`. `SimulationResult` has `data`, `mean`, `residuals`, `sigma2` and `innovations`. `BootstrapResult` has `param_names`, `estimate`, `draws`, `m`, `n`, `replications` and `failures`, the Series `std_errors`, and `intervals(level=0.95)`, a DataFrame with the columns `lower` and `upper`. Each has a `to_dict()` method.
 
 ## Statistical tests
 
