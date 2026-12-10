@@ -55,7 +55,7 @@ alpha[1]           0.1422       0.0305      4.663     <0.001
 beta[1]            0.7514       0.0481     15.605     <0.001
 eta                0.1786       0.0290      6.151     <0.001
 ──────────────────────────────────────────────────────────────────────
-Standard errors: MLE
+Standard errors: MLE (inverse Hessian)
 
                            Model Properties
 ──────────────────────────────────────────────────────────────────────
@@ -67,9 +67,9 @@ Half-life (periods):                6.2
 ══════════════════════════════════════════════════════════════════════
 ```
 
-The parameters are ordered mean, volatility, density. This model has no mean, so the vector is `omega, alpha[1], beta[1], eta`, and the estimates are close to the values used in the simulation. scivol parameterizes the Student-t by `eta = 1/nu` rather than by the degrees of freedom `nu`, because `eta = 0` is then exactly the Normal distribution; the report shows both. The innovations have unit variance, so `h_t` in the recursion is the conditional variance of the returns.
+The parameters are ordered mean, volatility, density, and this model has no mean. scivol parameterizes the Student-t by `eta = 1/nu` rather than by the degrees of freedom `nu`, because `eta = 0` is then exactly the Normal distribution; the report shows both. The innovations have unit variance, so `h_t` in the recursion is the conditional variance of the returns.
 
-The header records how the fit was computed. `Solver` lists the optimizer phases, here a trust-region search in unconstrained coordinates followed by a Newton refinement in the original parameters, and `Inference: available` says that the standard errors below are ordinary likelihood standard errors. Persistence is `alpha + beta`, and the half-life is the number of periods over which a shock to the variance halves. In a notebook or at the Python prompt, `result.summary()` alone displays the same report.
+`Solver` lists the optimizer phases, which [coordinate paths](estimation.md#coordinate-paths) describes, and `Inference: available` means that ordinary likelihood standard errors apply. The half-life is the number of periods over which a shock to the variance halves. In a notebook or at the Python prompt, `result.summary()` alone displays the report.
 
 For your own data, pass a one-dimensional NumPy array or a pandas Series of returns. scivol does not drop or fill missing values; missing or infinite values raise an error, so clean and align the data first. With a pandas Series, the fitted paths keep its index.
 
@@ -90,9 +90,7 @@ result.shapes["nu"]              # degrees of freedom, 1 / eta
 result.sigma2, result.std_resid  # fitted paths over the scored sample
 ```
 
-`result.success` is `True` when the estimate is finite and inside the model's domain, the optimizer converged, and the first-order conditions for a maximum hold. When it is `False`, scivol still returns the estimate, and `result.warnings` says what failed. Standard errors are reported when ordinary likelihood inference applies, and `fit_info.inference_status` names the case that holds; the [inference page](inference.md) lists them all. If a fit finds no finite estimate at all, it raises `scivol.FitError`.
-
-`result.fit_info` also records the starting points that were tried and their outcomes (`starts`) and the size of the first-order residual (`kkt_residual`).
+When `result.success` is `False`, scivol still returns the estimate, and `result.warnings` says what failed; [what `success` means](estimation.md#what-success-means) gives the conditions. When the standard errors are `None`, `fit_info.inference_status` names the reason, and the [inference page](inference.md#inference-status) lists the cases. If a fit finds no finite estimate at all, it raises `scivol.FitError`. `result.fit_info` also records the starting points that were tried (`starts`) and the size of the first-order residual (`kkt_residual`).
 
 ## Adding a mean model or regressors
 
@@ -108,7 +106,7 @@ x = np.random.default_rng(17).normal(size=(len(y), 2))
 with_regressors = (ARMA(1) + GARCH()).fit(y, x=x)
 ```
 
-Regressors are passed with the data, so the same specification fits with or without them. They enter contemporaneously, so `x` has one row per observation of `y`, and a DataFrame's column names become the coefficients' names. The mean and volatility parameters are estimated jointly. [Mean models](models/mean.md) gives the conventions.
+Regressors are passed with the data, so the same specification fits with or without them. They enter contemporaneously, so `x` has one row per observation of `y`, and a DataFrame's column names become the coefficients' names. A pandas `x` must have the same index as `y`. Regressors of the variance go in as `x={"volatility": Z}`, or alongside the mean's as `x={"mean": X, "volatility": Z}`. The mean and volatility parameters are estimated jointly. [Mean models](models/mean.md) and [variance regressors](models/volatility.md#variance-regressors) give the conventions.
 
 ## Forecasting and simulating
 
@@ -119,6 +117,7 @@ forecast.residual_variance    # conditional variance of the innovations
 forecast.variance             # forecast-error variance of y
 forecast.quantile([0.01, 0.05])
 forecast.var(0.01)            # value at risk: the negated 1% return quantile
+forecast.es(0.01)             # expected shortfall: the negated mean below that quantile
 
 new_series = spec.simulate(500, result.params, burn=500, seed=7)
 ```

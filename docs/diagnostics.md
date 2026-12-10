@@ -124,9 +124,9 @@ The returns are far from Normal, and their squares are autocorrelated, which is 
 | Function | Test |
 | --- | --- |
 | `jarque_bera(x)` | Zero skewness and kurtosis 3, $\tfrac n6\{S^2+(K-3)^2/4\}\sim\chi^2_2$ ([Jarque and Bera, 1987](references.md#jarque-bera-1987)); reports `skewness` and `kurtosis` |
-| `ljung_box(x, lags=10, df_adjustment=0)` | No autocorrelation up to `lags`, with the Box-Pierce statistic in `box_pierce` and the `autocorrelations` |
+| `ljung_box(x, lags=10, *, df_adjustment=0)` | No autocorrelation up to `lags`, with the Box-Pierce statistic in `box_pierce` and the `autocorrelations` |
 | `arch_lm(x, lags=10)` | No ARCH effects: $(n-\text{lags})R^2\sim\chi^2_{\text{lags}}$ from regressing $x_t^2$ on its lags ([Engle, 1982](references.md#engle-1982)) |
-| `sign_bias(z, e=None)` | Engle and Ng's joint sign and size bias test on standardized residuals `z`, with lagged indicators from `e` (default `z`); `sign_bias(result)` uses a fit's residuals |
+| `sign_bias(standardized, residual=None)` | Engle and Ng's joint sign and size bias test on `standardized` residuals, with lagged indicators from `residual` (default `standardized`); `sign_bias(result)` uses a fit's residuals |
 | `dgt(pit, cells=40)`, `berkowitz(pit)` | The PIT tests above, on any PITs, such as those of held-out forecasts |
 | `li_mak(result, lags=10)`, `absolute_li_mak(result, lags=10)`, `absolute_sign_bias(result)` | The corrected moment tests above, on a fit |
 

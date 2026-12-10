@@ -24,7 +24,7 @@ Selection: selected; selected: GJR-GARCH(1,1)+SkewT
 Search complete: True; terminals: 2; optimizer invocations: 38
 ```
 
-The search starts from the two largest models, an AR(1) mean with GJR-GARCH(1,1) and with EGARCH(1,1), and from a constant-variance model, then removes terms while the data allow it. It ends at two models, and selects the one that generated the data:
+The search starts from the two largest models, an AR(1) mean with GJR-GARCH(1,1) and with EGARCH(1,1), and from a constant-variance model, then removes terms while the data allow it. The models at which it stopped are its terminals:
 
 ```python
 table = selection.table()
@@ -37,9 +37,11 @@ GJR-GARCH(1,1)+SkewT           6    -2800.897821 5647.398057 adequate
    EGARCH(1,1)+SkewT           6    -2804.972070 5655.546554 adequate
 ```
 
-`table()` has one row for each of the 37 models fitted. `selection.selected` is the selected model fitted to the full sample, an ordinary result with `summary()`, `forecast()` and the rest.
+`table()` has one row for each model fitted, and `selection.selected` is the selected model fitted to the full sample, an ordinary result with `summary()`, `forecast()` and the rest.
 
-`Search` has the defaults `mean=[None]` (zero mean), no volatility components, `density=[Normal()]`, `constant_variance=None` and `closure=True`. `constant_variance=None` adds a constant-variance candidate for each mean and density wherever the model admits one: not when `x` has [variance regressors](models/volatility.md#variance-regressors), which constant variance cannot take, nor for a mean with a [variance in the mean](models/mean.md#variance-in-the-mean). `True` requires these candidates and `False` leaves them out. With `closure=False`, only the declared models are candidates. Every candidate scores the same observations, from the largest mean lag or `hold_back`, whichever is later, with the same starting variance, so that their likelihoods can be compared. For the same reason a constant-variance model and `GARCH(0, 0)` are different candidates: the first estimates one variance for every row, the second starts from the common starting variance.
+`Search` has the defaults `mean=[None]` (zero mean), no volatility components, `density=[Normal()]`, `constant_variance=None` and `closure=True`. `constant_variance=None` adds a constant-variance candidate for each mean and density wherever the model admits one: not when `x` has [variance regressors](models/volatility.md#variance-regressors), which constant variance cannot take, nor for a mean with a [variance in the mean](models/mean.md#variance-in-the-mean). `True` requires these candidates and `False` leaves them out. With `closure=False`, only the declared models are candidates.
+
+Every candidate scores the same observations, from the largest mean lag or `hold_back`, whichever is later, with the same starting variance, so that their likelihoods can be compared. For the same reason a constant-variance model and `GARCH(0, 0)` are different candidates: the first estimates one variance for every row, the second starts from the common starting variance.
 
 ## General-to-specific search
 
@@ -65,7 +67,7 @@ If every starting model fails the adequacy checks, and each fails the residual L
 
 ### Automatic selection
 
-`Auto(max_mean_order=5, procedure=None).fit(y, x=None)` searches a fixed set of models: an `ARMA(1)` mean, with regressors if you pass `x`, combined with GJR-GARCH(1,1), EGARCH(1,1) and APARCH(1,1), each with skewed-t innovations, plus a constant-variance model, and the models nested in them. By default it runs the general-to-specific search, which may widen the mean up to `max_mean_order` lags. `Auto(procedure=InformationCriterion("bic", adequacy=True))` ranks the same search by BIC instead; [choosing a procedure](#choosing-a-procedure) compares the two. To change the models, use `Search` directly.
+`Auto(*, max_mean_order=5, procedure=None).fit(y, x=None)` searches a fixed set of models: an `ARMA(1)` mean, with regressors if you pass `x`, combined with GJR-GARCH(1,1), EGARCH(1,1) and APARCH(1,1), each with skewed-t innovations, plus a constant-variance model, and the models nested in them. By default it runs the general-to-specific search, which may widen the mean up to `max_mean_order` lags. `Auto(procedure=InformationCriterion("bic", adequacy=True))` ranks the same search by BIC instead; [choosing a procedure](#choosing-a-procedure) compares the two. To change the models, use `Search` directly.
 
 ## Restriction tests
 
@@ -89,7 +91,9 @@ The likelihood-ratio statistic for a parent model with log-likelihood $\ell_P$ a
 
 When the null puts a parameter on the boundary of its domain, the statistic follows a chi-bar-square distribution, a mixture of chi-squares whose weights depend on the information matrix ([Self and Liang, 1987](references.md#self-liang-1987); [Andrews, 2001](references.md#andrews-2001)). scivol computes the weights in closed form for up to three boundary parameters and by numerical integration, to an absolute error of $10^{-6}$, for more. When other parameters also sit on their bounds, the distribution is no longer a chi-bar-square, and scivol simulates it with a fixed seed and reports the simulation error. A test whose p-value cannot be separated from the level within these errors is reported as unresolved.
 
-A fit at a likelihood kink, such as EGARCH with an estimated mean whose residual sits exactly at zero, is tested with the same laws. Its likelihood is not differentiable, but its population counterpart is, and the few residuals at zero move the statistic by a vanishing amount; in simulations of EGARCH with an AR(1) mean, the 5% tests at kink points rejected in 5–7% of cases (9% in one of eight settings), close to their rate at smooth fits. The search accepts only restrictions that have a reference distribution, which excludes those whose information matrix is singular and those that remove a parameter not identified under the null, such as the APARCH asymmetry. With a variance in the mean, the last shock lag is not offered while `archm` is free: without shocks the variance no longer moves with the data and `archm` is not identified. Each entry of `selection.tests` records the statistic, the distribution used, its weights or simulation error, the assumptions, the decision, and the reason for any failure.
+A fit at a likelihood kink, such as EGARCH with an estimated mean whose residual sits exactly at zero, is tested with the same laws. Its likelihood is not differentiable, but its population counterpart is, and the few residuals at zero move the statistic by a vanishing amount; in simulations, the tests at kink points rejected at close to their nominal level ([measurements](benchmarks.md#measurements-behind-the-defaults)).
+
+The search accepts only restrictions that have a reference distribution, which excludes those whose information matrix is singular and those that remove a parameter not identified under the null, such as the APARCH asymmetry. With a variance in the mean, the last shock lag is not offered while `archm` is free: without shocks the variance no longer moves with the data and `archm` is not identified. Each entry of `selection.tests` records the statistic, the distribution used, its weights or simulation error, the assumptions, the decision, and the reason for any failure.
 
 ## Information criteria
 
@@ -142,7 +146,7 @@ Selection: predictive_confidence_set; selected: GARCH(1,1)+Normal
 Search complete: True; terminals: 6; optimizer invocations: 151
 ```
 
-With 500 forecasts, the bootstrap eliminates only the two Student-t models, and four models remain in the 90% set. scivol then deploys the smallest model in the set, breaking ties by training BIC, and refits it on the full sample. Here that is GARCH-Normal, the model with the fewest parameters that the holdout cannot reject. A longer holdout, or a different `loss`, would separate the models more sharply.
+scivol deploys the smallest model in the confidence set, breaking ties by training BIC, and refits it on the full sample, here GARCH-Normal. With only 500 forecasts the set keeps four models; a longer holdout, or a different `loss`, separates them more sharply.
 
 `loss="log_score"` is the negative log predictive density, and `loss="qlike"` is $\log h_t+e_t^2/h_t$. Within a refit block, each new observation updates the variance recursion before the next forecast. The confidence set uses the range statistic and a circular block bootstrap of the aligned loss rows, with `bootstrap_draws=4999` resamples from NumPy's PCG64 generator seeded by `seed`. `selection.predictive` holds the losses, the bootstrap block length, the p-values and the included and eliminated models.
 
@@ -161,7 +165,7 @@ With 500 forecasts, the bootstrap eliminates only the two Student-t models, and 
 | `search_complete`, `frontier` | Whether the budget sufficed, and the models left unexplored if it did not |
 | `fit_counts` | Optimizer runs, reused fits, warm starts, refits |
 
-When the budget runs out, `search_complete` is `False`, `frontier` lists the models not yet explored, and the best eligible model found so far is still returned. `table()` returns a pandas DataFrame, or a list of dictionaries when pandas is not installed.
+When the budget runs out, `search_complete` is `False`, `frontier` lists the models not yet explored, and the best eligible model found so far is still returned. `table()` returns a pandas DataFrame.
 
 ## Choosing a procedure
 
@@ -193,7 +197,7 @@ The general-to-specific search used its defaults, and BIC ranked the search with
 - At n = 3000 the two agree within two points on every model inside the search, and the general-to-specific search needs a third of the fits.
 - The general-to-specific search records every test behind its choice, at known levels, which an information criterion does not provide.
 
-Neither procedure selected the APARCH model. With $\delta=1.2$ the EGARCH model comes within one or two log-likelihood points with one parameter fewer, so both chose EGARCH (about 75% of the series at n = 3000) or GJR-GARCH. Overfitting was rare for both, at most 8% of series and usually 1–3%. Restriction tests whose null held rejected in 0.6–2% of cases at the 1% level, and the true model failed the adequacy checks in at most 1% of series under the general-to-specific search and 2.5% under BIC. In an earlier run of the six models inside a smaller search, all levels at 5% made the general-to-specific search overfit 12% of the time, so the defaults stay at 1%, and AIC overfitted about 40% of the time. The study's scripts are not part of the package.
+Neither procedure selected the APARCH model. With $\delta=1.2$ the EGARCH model comes within one or two log-likelihood points with one parameter fewer, so both chose EGARCH (about 75% of the series at n = 3000) or GJR-GARCH. Overfitting was rare for both, at most 8% of series and usually 1–3%. Restriction tests whose null held rejected in 0.6–2% of cases at the 1% level, and the true model failed the adequacy checks in at most 1% of series under the general-to-specific search and 2.5% under BIC. The levels default to 1% because, in an earlier and smaller run, levels of 5% and the AIC both overfitted far more often ([measurements](benchmarks.md#measurements-behind-the-defaults)).
 
 ## Limitations
 

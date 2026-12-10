@@ -2,7 +2,7 @@
 
 This page compares scivol with Python's `arch` and R's `rugarch` and `rmgarch` on real stock returns. It reports two things for each library: how long a fit takes, and whether the fit reaches the maximum of that library's own likelihood. A fast fit that stops short of the maximum is not a good fit, so the second measure matters as much as the first.
 
-The results describe one machine, one data source and each library's default settings; the [last section](#limits-of-this-comparison) lists what that leaves out.
+The results describe one machine, one data source and each library's default settings; [limits of this comparison](#limits-of-this-comparison) lists what that leaves out. The last section records the measurements behind some of scivol's defaults.
 
 ## Setup
 
@@ -97,3 +97,16 @@ Every scivol DCC fit and every marginal fit reported `success`. rmgarch's estima
 - The miss measure only detects points that some library found; it cannot detect a maximum none of them reached.
 - rugarch and rmgarch timings come from the same day's runs with the same panels; scivol and arch were rerun with the final defaults.
 
+## Measurements behind the defaults
+
+Several defaults described on other pages were set or checked on the CRSP returns above and on simulated series. This section gives those measurements; each paragraph links to the default it supports.
+
+The automatic start race of [multi-start](estimation.md#multi-start) is measured in the [liquid panel](#liquid-panel). Finishing every candidate while the best estimate is on the persistence face was tested separately. On daily stock returns, the five-iteration probe of the start that led to the higher maximum was still 5 to 60 log-likelihood points below its finished value. On 400 daily stock-return series and 14 models, finishing every candidate cut the automatic fits that stopped below the best known maximum from 50 to 23 of 5,600, at 25% more total time, and no fit ended lower. On that face the automatic and theta paths can end at different maxima: GJR-GARCH fits with a skewed t differed by up to 140 in log-likelihood between the two paths, whether or not the face was declared.
+
+EGARCH's candidate start at negative beta matters when the volatility dynamics are weak. On 40 simulated series of independent Normal draws, it moved 5 of 40 AR(1)-EGARCH-skew-t fits to a higher maximum at negative beta. On daily stock returns it never won, and it costs EGARCH fits about 8% more time.
+
+At [likelihood kinks](estimation.md#likelihood-kinks), only the theta refinement identifies a kink point. On 400 daily stock-return series, 45% of HAR-EGARCH-t fits failed their first-order check on the z path, against 9% on the automatic path. The likelihood-ratio laws at kink points ([restriction tests](selection.md#restriction-tests)) were checked by simulating EGARCH with an AR(1) mean: the 5% tests rejected in 5–7% of cases, and in 9% in one of eight settings, close to their rate at smooth fits.
+
+The two-step covariance of [DCC standard errors](inference.md#dcc-standard-errors) changed the standard errors of `a[1]` and `b[1]` by 1–4% on simulated DCC-GARCH series with Normal marginals (3 and 5 series, 1,000 and 2,000 rows). On panels of 3 to 10 daily stock returns, it changed the robust standard errors by −8% to +6%, while the robust standard errors themselves were 1.0 to 2.7 times the Hessian ones.
+
+The levels of [model selection](selection.md#choosing-a-procedure) default to 1% because of an earlier run of the six models inside a smaller search: with all levels at 5%, the general-to-specific search overfitted 12% of the time, and the AIC overfitted about 40% of the time. The study's scripts are not part of the package.

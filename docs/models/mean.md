@@ -14,7 +14,7 @@ There are three mean components. `ARMA` and `HAR` put the autoregressive terms o
 
 ## ARMA
 
-`ARMA(p=0, q=0, constant=True)` specifies
+`ARMA(p=0, q=0, *, constant=True, in_mean=None)` specifies
 
 $$
 m_t=c+\sum_{i=1}^{p}\phi_i y_{t-i}+x_t^{\mathsf T}\beta+\sum_{j=1}^{q}\vartheta_j e_{t-j},
@@ -32,7 +32,7 @@ The first $p$ observations supply lags, and residuals before the sample are zero
 
 ## Regression with ARMA errors
 
-`RegARMA(p=0, q=0, constant=True)` is a regression on the regressors passed to `fit` whose errors follow an ARMA process:
+`RegARMA(p=0, q=0, *, constant=True)` is a regression on the regressors passed to `fit` whose errors follow an ARMA process:
 
 $$
 y_t=c+x_t^{\mathsf T}\beta+u_t,\qquad
@@ -74,7 +74,7 @@ Name: params, dtype: float64
 
 ## HAR
 
-`HAR(windows, q=0, constant=True)` regresses on averages of past observations over several windows:
+`HAR(windows, q=0, *, constant=True, in_mean=None)` regresses on averages of past observations over several windows:
 
 $$
 \overline y_{t-1}^{(w)}=\frac1w\sum_{j=1}^{w}y_{t-j},\qquad

@@ -29,7 +29,7 @@ series
 
 For the third series the Student-t fit ends at `eta = 0`, which is the Normal density and a boundary of the domain, so it reports no standard errors. The result is a `BatchFitResult`, a mapping from series names to ordinary fitted results; series are named by DataFrame column, or by position as the strings `"0"`, `"1"` and so on. Fits run in `n_jobs` threads, by default up to four.
 
-`batch.succeeded` lists the series for which a result was returned and `batch.failed` those whose fit raised an exception. A returned fit can still have `success=False`, so check each `result.success`. Failed series appear in `batch.failures` as `BatchFitFailure` records with the fields `series`, `error_type`, `message`, `elapsed` and `timed_out`. `batch.warnings` maps each series to its warnings, `batch.warning_summary` counts them, and `to_dataframe()` tabulates everything, which needs pandas.
+`batch.succeeded` lists the series for which a result was returned and `batch.failed` those whose fit raised an exception. A returned fit can still have `success=False`, so check each `result.success`. Failed series appear in `batch.failures` as `BatchFitFailure` records with the fields `series`, `error_type`, `message`, `elapsed` and `timed_out`. `batch.warnings` maps each series to its warnings, `batch.warning_summary` counts them, and `to_dataframe()` tabulates everything.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -45,7 +45,7 @@ Calling `.fit()` on a multi-column input is a shortcut for `fit_many(..., on_err
 
 ## Rolling and expanding windows
 
-`spec.fit_rolling(data, window, step=1)` refits the model on moving windows:
+`spec.fit_rolling(data, *, window, step=1)` refits the model on moving windows:
 
 ```python
 rolling = (GARCH(1, 1) + StudentT()).fit_rolling(returns[:, 0], window=1000, step=250)
@@ -75,7 +75,7 @@ rolling_arx = (ARMA(1) + GARCH()).fit_rolling(y, window=800, step=100, x=x)
 
 ## Rolling DCC
 
-`DCC.fit_rolling(returns, window, step=1, univariate_spec=None)` refits both stages of a DCC model on moving windows. Each window's marginal and correlation fits start from the previous window's estimates:
+`DCC.fit_rolling(returns, *, window, step=1, univariate_spec=None)` refits both stages of a DCC model on moving windows. Each window's marginal and correlation fits start from the previous window's estimates:
 
 ```python
 from scivol import DCC

@@ -6,9 +6,9 @@ This page lists the public names of the `scivol` package with their signatures. 
 
 | Constructor | Role | Parameters |
 | --- | --- | --- |
-| `ARMA(p=0, q=0, constant=True, in_mean=None)` | mean | AR and MA orders 0 to 8; regressors come from `x`; `in_mean` is `None`, `"volatility"` or `"variance"` |
-| `HAR(windows, q=0, constant=True, in_mean=None)` | mean | increasing window lengths from 1 to 256, MA order 0 to 8; regressors come from `x`; `in_mean` as in ARMA |
-| `RegARMA(p=0, q=0, constant=True)` | mean | regression on `x` with ARMA(p, q) errors; orders 0 to 8 |
+| `ARMA(p=0, q=0, *, constant=True, in_mean=None)` | mean | AR and MA orders 0 to 8; regressors come from `x`; `in_mean` is `None`, `"volatility"` or `"variance"` |
+| `HAR(windows, q=0, *, constant=True, in_mean=None)` | mean | increasing window lengths from 1 to 256, MA order 0 to 8; regressors come from `x`; `in_mean` as in ARMA |
+| `RegARMA(p=0, q=0, *, constant=True)` | mean | regression on `x` with ARMA(p, q) errors; orders 0 to 8 |
 | `GARCH(p=1, q=1, stationarity="covariance")` | volatility | shock and variance orders 0 to 8; regressors come from `x={"volatility": Z}` |
 | `GJRGARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH |
 | `EGARCH(p=1, q=1, stationarity="covariance")` | volatility | as GARCH |
@@ -37,7 +37,7 @@ spec.fit(data, *, x=None, hold_back=0, scale=None, method="mle",
          show_progress=None)
 ```
 
-Fits the model and returns an `EstimationResult`. For a multi-column input it fits each column and returns a dictionary of results. [Estimation](estimation.md#fit-options) describes the options; unknown options raise a `TypeError`. `x` holds the mean's regressors: a DataFrame, a named Series or an array, or a mapping `{"mean": ...}`; their names become the coefficients' names ([regressors](models/mean.md#regressors)). Every method below that takes `x` takes it in the same forms.
+Fits the model and returns an `EstimationResult` (or a dict of results for a multi-column input). [Estimation](estimation.md#fit-options) describes the options; unknown options raise `TypeError`. `x` takes a DataFrame, named Series, or array (routed to the mean when present, else to the variance), or a mapping `{"mean": X, "volatility": Z}`; pandas inputs must share `data`'s index ([mean regressors](models/mean.md#regressors), [variance regressors](models/volatility.md#variance-regressors)). Every method below that takes `x` accepts the same forms.
 
 ```text
 spec.fit_many(data, *, initial_results=None, n_jobs=None, timeout=None,
@@ -125,7 +125,7 @@ stats.likelihood_ratio(restricted, unrestricted, *, level=0.05, max_steps=8)
 
 ## Innovation distributions
 
-`Distribution` is a standardized innovation distribution, with mean 0 and variance 1, at given shapes. A fit returns its own as `result.innovations`, and each density component builds one with `distribution(**shapes)`, such as `SkewT().distribution(eta=0.15, lam=-0.1)`.
+`Distribution` is a standardized innovation distribution (mean 0, variance 1) at given shapes. A fit returns its own as `result.innovations`, and each density builds one via `distribution(**shapes)`, such as `SkewT().distribution(eta=0.15, lam=-0.1)` (for densities with a `lambda` shape, unpack `**{"lambda": ...}`).
 
 | Attribute or method | Contents |
 | --- | --- |

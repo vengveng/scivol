@@ -2,7 +2,7 @@
 
 ## Univariate forecasts
 
-`result.forecast(horizon=10, x=None, simulations=10000, seed=0)` forecasts from the end of the fitted sample, at the estimated parameters:
+`result.forecast(horizon=10, *, x=None, simulations=10000, seed=0)` forecasts from the end of the fitted sample, at the estimated parameters:
 
 ```python
 from scivol import ARMA, GJRGARCH, SkewT
@@ -27,7 +27,7 @@ print(forecast.quantile([0.01, 0.05]).round(4))
  [-3.5277 -2.1309]]
 ```
 
-The variance decays from its current level toward the unconditional variance. The forecast-error variance of $y$ is slightly larger than the residual variance after the first step, because the AR term carries earlier shocks forward. The quantiles are of $y$ itself, at the 1% and 5% levels.
+After the first step, the forecast-error variance of $y$ exceeds the residual variance, because the AR term carries earlier shocks forward. The quantiles are of $y$ itself, not of the innovations.
 
 | Output | Meaning |
 | --- | --- |
@@ -104,7 +104,7 @@ forecast = result.forecast(5, x=np.zeros((5, 2)))
 
 ## Simulating new series
 
-`spec.simulate(n_obs, params, burn=500, seed=None, x=None)` generates a new series from given parameters. It returns a `SimulationResult` with the arrays `data`, `mean`, `residuals`, `sigma2` and `innovations`, each of length `n_obs`. `params` can be a parameter vector or a mapping by name, where lag blocks can be given as lists:
+`spec.simulate(n_obs, params, *, burn=500, seed=None, x=None)` generates a new series from given parameters. It returns a `SimulationResult` with the arrays `data`, `mean`, `residuals`, `sigma2` and `innovations`, each of length `n_obs`. `params` can be a parameter vector or a mapping by name, where lag blocks can be given as lists:
 
 ```python
 from scivol import GARCH, StudentT
@@ -148,6 +148,8 @@ scenarios = result.scenarios(1000, seed=7, innovations="parametric")
 
 `forecast_correlation` returns an array of shape `(horizon, N, N)`. The first step is exact, and later steps average simulated paths. `forecast` returns the marginal means and variances with shape `(horizon, N)` and the correlation and residual covariance with shape `(horizon, N, N)`. The residual covariance is the average outer product of jointly simulated residuals, so it carries simulation error even at the first step. The correlations are those of the copula scores, as described under [interpreting the correlations](models/dcc.md#interpreting-the-correlations).
 
-`simulate(n_obs, seed=None, x=None)` returns one path that continues from the end of the sample. `scenarios(n_draws, seed=None, x=None, innovations="parametric")` draws one-step-ahead outcomes from the same starting point. With `innovations="empirical"`, scenarios map the copula probabilities through each marginal's empirical distribution of standardized residuals, centered and scaled, which needs at least ten residuals per series. For models with regressors, `x` holds each marginal's future regressors, as a mapping keyed by series name or position or as a sequence in column order. A mapping can leave out the series without regressors.
+`simulate(n_obs, *, seed=None, x=None)` returns one path that continues from the end of the sample. `scenarios(n_draws, *, seed=None, x=None, innovations="parametric")` draws one-step-ahead outcomes from the same starting point. With `innovations="empirical"`, scenarios map the copula probabilities through each marginal's empirical distribution of standardized residuals, centered and scaled, which needs at least ten residuals per series.
+
+For models with regressors, `x` holds each marginal's future regressors, as a mapping keyed by series name or position or as a sequence in column order. A mapping can leave out the series without regressors.
 
 These methods need the marginal models, so they are unavailable on a result from `fit_from_residuals`.

@@ -65,7 +65,7 @@ eta          0.1073     0.0194   5.5193   0.0000
 lam         -0.1294     0.0299  -4.3320   0.0000
 ```
 
-The covariance of this two-step estimator is the sandwich of the stacked score equations of both steps, so it accounts for the first step's estimation error in the shape parameters. `cov_matrix` and `cov_robust` both hold it. `qmle.hessian` is the Hessian of the final likelihood with the fitted density, which is not the matrix used in that sandwich. For EGARCH, whose recursion centres $|z|$ with the density's $E|z|$, both steps work in the Gaussian stage's parameters, and the covariance of the reported parameters follows by the delta method through $\omega=\omega_N+\sum_i\alpha_i(E|z|-\sqrt{2/\pi})$.
+The covariance of this two-step estimator is the sandwich of the stacked score equations of both steps, so it accounts for the first step's estimation error in the shape parameters. `cov_matrix` and `cov_robust` both hold it. `qmle.hessian` is the Hessian of the final likelihood with the fitted density, which is not the matrix used in that sandwich. For EGARCH, whose recursion centres $|z|$ with the density's $E|z|$, both steps work in the Gaussian stage's parameters, and the covariance of the reported parameters follows by the delta method through $\omega=\omega_N+\sum_i\alpha_i(E|z|-\sqrt{2/\pi})$. The first-order check of a QMLE fit covers both steps: the Gaussian step, and the shape step with the first-step estimates held fixed.
 
 ## Testing parameters
 
@@ -135,6 +135,7 @@ Two choices are available when closed bounds or constraints bind at the estimate
 
 ```python
 import numpy as np
+import pandas as pd
 from scivol import GARCH
 
 y = GARCH(1, 1).simulate(3000, [0.05, 0.08, 0.9], seed=4).data
@@ -155,7 +156,9 @@ alpha[2]          NaN         NaN
 beta[1]        0.0150      0.0150
 ```
 
-These are valid standard errors for the restricted model, such as an IGARCH model when the binding condition is `persistence <= 1`. They do not describe how the unrestricted estimator varies around the boundary. The second choice, `result.bootstrap(replications=499, m=None, seed=0, n_jobs=None)`, does: it runs the m-out-of-n parametric bootstrap. Each replication continues the fitted model from the end of the sample for m observations and refits it from the estimate. The law of $\sqrt{m}\,(\theta^*-\hat\theta)$ then estimates that of $\sqrt{n}\,(\hat\theta-\theta_0)$. Because the refits respect the domain, an estimate on a bound keeps its boundary law, which the ordinary bootstrap with $m=n$ does not reproduce ([Andrews, 2000](references.md#andrews-2000)). By default, m follows the rule of [Bickel and Sakov (2008)](references.md#bickel-sakov-2008). The laws on the grid $m_j = n\,0.75^j$ (at least 250 observations) share their random numbers, and the $m_j$ whose law is closest to the next one is used.
+These are valid standard errors for the restricted model, such as an IGARCH model when the binding condition is `persistence <= 1`. They do not describe how the unrestricted estimator varies around the boundary.
+
+The second choice, `result.bootstrap(replications=499, *, m=None, seed=0, n_jobs=None)`, does: it runs the m-out-of-n parametric bootstrap. Each replication continues the fitted model from the end of the sample for m observations and refits it from the estimate. The law of $\sqrt{m}\,(\theta^*-\hat\theta)$ then estimates that of $\sqrt{n}\,(\hat\theta-\theta_0)$. Because the refits respect the domain, an estimate on a bound keeps its boundary law, which the ordinary bootstrap with $m=n$ does not reproduce ([Andrews, 2000](references.md#andrews-2000)). By default, m follows the rule of [Bickel and Sakov (2008)](references.md#bickel-sakov-2008). The laws on the grid $m_j = n\,0.75^j$ (at least 250 observations) share their random numbers, and the $m_j$ whose law is closest to the next one is used.
 
 ```python
 boot = result.bootstrap(499, seed=1)
@@ -173,13 +176,15 @@ print(boot.intervals(0.95).round(4))
  [0.8868 0.9602]]
 ```
 
-The result holds the refits' estimates in `draws`, the chosen `m`, and the number of failed refits. Here 46% of the refits put `alpha[2]` exactly on its bound. `std_errors` is the standard deviation of the bootstrap law, scaled to the sample size. `intervals(level)` gives basic intervals, from $\hat\theta - q_{1-a/2}/\sqrt{n}$ to $\hat\theta - q_{a/2}/\sqrt{n}$, where $q$ are the quantiles of $\sqrt{m}\,(\theta^*-\hat\theta)$; they are cut at the parameter's bounds. For a parameter on its bound, the interval can reduce to the bound itself, as it does for `alpha[2]`. Its coverage holds at each parameter value, but not uniformly over values near the bound. To test whether such a parameter is zero, use `stats.likelihood_ratio` (see [testing parameters](#testing-parameters)). Regressors are held at the sample's first m rows.
+The result holds the refits' estimates in `draws`, the chosen `m`, and the number of failed refits. Here 46% of the refits put `alpha[2]` exactly on its bound. `std_errors` is the standard deviation of the bootstrap law, scaled to the sample size.
 
-For a QMLE fit, the first-order check covers both steps: the Gaussian step and the shape step with the first-step estimates held fixed.
+`intervals(level)` gives basic intervals, from $\hat\theta - q_{1-a/2}/\sqrt{n}$ to $\hat\theta - q_{a/2}/\sqrt{n}$, where $q$ are the quantiles of $\sqrt{m}\,(\theta^*-\hat\theta)$; they are cut at the parameter's bounds. For a parameter on its bound, the interval can reduce to the bound itself, as it does for `alpha[2]`. Its coverage holds at each parameter value, but not uniformly over values near the bound. To test whether such a parameter is zero, use `stats.likelihood_ratio` (see [testing parameters](#testing-parameters)). Regressors are held at the sample's first m rows.
 
 ## DCC standard errors
 
-The standard errors of a DCC or CCC fit come from the correlation stage. They include the dependence of the target $\overline Q$ on the copula's $\eta$, but treat the marginal estimates and $\overline Q$ as known, so they leave out the estimation error of both. The two-step covariance of [Engle (2002)](references.md#engle-2002) adds it, and it changes little here. On simulated DCC-GARCH series with Normal marginals (3 and 5 series, 1,000 and 2,000 rows), it changed the standard errors of `a[1]` and `b[1]` by 1–4%. On panels of 3 to 10 daily stock returns, it changed the robust standard errors by −8% to +6%, while the robust standard errors themselves were 1.0 to 2.7 times the Hessian ones. `result.inference` gives the status of the correlation stage, using the names above. As in univariate results, `params`, the standard errors and the matrices `hessian`, `opg`, `cov_matrix` and `cov_robust` are indexed by parameter name.
+The standard errors of a DCC or CCC fit come from the correlation stage. They include the dependence of the target $\overline Q$ on the copula's $\eta$, but treat the marginal estimates and $\overline Q$ as known, so they leave out the estimation error of both. The two-step covariance of [Engle (2002)](references.md#engle-2002) adds it. In simulations and on stock panels it moved the standard errors by a few percent, far less than the gap between the robust and the Hessian standard errors ([measurements](benchmarks.md#measurements-behind-the-defaults)).
+
+`result.inference` gives the status of the correlation stage, using the names above. As in univariate results, `params`, the standard errors and the matrices `hessian`, `opg`, `cov_matrix` and `cov_robust` are indexed by parameter name.
 
 ## Limitations
 
