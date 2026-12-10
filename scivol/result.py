@@ -308,11 +308,6 @@ class EstimationResult:
         return self._component_map.get(Role.VOLATILITY)
 
     @property
-    def volatility(self) -> Optional[Component]:
-        """Backward-compatible alias for the volatility component."""
-        return self.vol
-
-    @property
     def mean(self) -> Optional[Component]:
         return self._component_map.get(Role.MEAN)
 
