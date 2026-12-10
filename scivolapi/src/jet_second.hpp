@@ -6,6 +6,12 @@
 
 #include "detail/numeric.hpp"
 
+#if defined(_MSC_VER) && !defined(__clang__)
+#define SCIVOLAPI_ALWAYS_INLINE __forceinline
+#else
+#define SCIVOLAPI_ALWAYS_INLINE [[gnu::always_inline]]
+#endif
+
 namespace scivolapi::detail {
 
 // The second-order part of the likelihood pass, in the recursion's local order
@@ -42,7 +48,7 @@ public:
     // One row: the first-derivative products and, unless null, the curvature k K
     // (K packed over the w local coordinates). de and es are read only with mean
     // entries.
-    [[gnu::always_inline]] void add(const double* l1, double o, double k, const double* curvature, const double* de,
+    SCIVOLAPI_ALWAYS_INLINE void add(const double* l1, double o, double k, const double* curvature, const double* de,
                                     double x, double c, const double* ls, const double* es) noexcept
     {
         for (std::size_t a = 0; a < w_; ++a) {
@@ -64,13 +70,13 @@ public:
     }
 
     // l_e F, F packed over the m mean entries.
-    [[gnu::always_inline]] void add_residual_curvature(double le, const double* f) noexcept
+    SCIVOLAPI_ALWAYS_INLINE void add_residual_curvature(double le, const double* f) noexcept
     {
         for (std::size_t j = 0; j < packed_size(m_); ++j) ff_[j] += le * f[j];
     }
 
     template<std::size_t Shapes>
-    [[gnu::always_inline]] void add_shapes(const std::array<double, Shapes>& lss) noexcept
+    SCIVOLAPI_ALWAYS_INLINE void add_shapes(const std::array<double, Shapes>& lss) noexcept
     {
         for (std::size_t j = 0; j < lss.size(); ++j) ss_[j] += lss[j];
     }

@@ -35,6 +35,7 @@ set_target_properties(scivolapi PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # family or density cannot be silently skipped.
 target_compile_options(scivolapi PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Werror=switch -fno-fast-math>
+    $<$<CXX_COMPILER_ID:MSVC>:/W3 /we4062 /fp:precise>
 )
 
 option(SCIVOLAPI_TESTS "Build native tests" ON)
