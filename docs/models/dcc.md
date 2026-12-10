@@ -108,7 +108,7 @@ result = DCC().fit_from_residuals(eps)
 print(result.persistence, result.log_likelihood)
 ```
 
-The marginals are taken to be Normal unless you describe them through `marginals`, one `InnovationDensity` per series; the [API page](../api.md#innovation-densities-for-dcc) shows how. Starting points work as in univariate fits: `starts` accepts the same values, the candidates are $(a,b)=(0.05,0.90)$ and $(0.02,0.80)$, and `theta0` or `initial_result` gives a single start. The default budget is 500 iterations at `accuracy=1e-10`. `result.starts`, `result.path` and `result.phases` record what ran.
+The marginals are taken to be Normal unless you describe them through `marginals`, one `Distribution` per series; the [API page](../api.md#innovation-densities-for-dcc) shows how. Starting points work as in univariate fits: `starts` accepts the same values, the candidates are $(a,b)=(0.05,0.90)$ and $(0.02,0.80)$, and `theta0` or `initial_result` gives a single start. The default budget is 500 iterations at `accuracy=1e-10`. `result.starts`, `result.path` and `result.phases` record what ran.
 
 A result from `fit_from_residuals` has correlation paths but no marginal models, so it cannot forecast or simulate returns. Those methods need a result from `fit`.
 

@@ -15,7 +15,7 @@ from . import _scivolapi as api
 from ._summary import Summary
 from ._fit import (_COORDINATES, PreparedSample, native_spec, present_fit,
                    spec_from_native)
-from ._regressors import LAYERS, PREFIX, Regressors, Routed, block, layers
+from ._regressors import LAYERS, PREFIX, Regressors, Routed, block, check_aligned, layers
 from ._validation import validate_data, validate_hold_back
 from .components import ARMA, APARCH, EGARCH, GJRGARCH, Normal, SkewT
 from .result import EstimationResult
@@ -220,6 +220,7 @@ class Search:
             raise ValueError("coordinates must be 'automatic', 'z' or 'theta'")
         workers = min(4, os.cpu_count() or 1) if n_jobs in (None, -1) else n_jobs
         _validate_budget(workers, "n_jobs")
+        check_aligned(y, x)
         y = np.ascontiguousarray(validate_data(y))
         entries = layers(x)
         has_mean = any(mean is not None for mean in self.mean)
@@ -238,7 +239,7 @@ class Search:
                                  "variance; rename one layer's columns.")
         layers_ = x.names()
         x = x.combined()
-        options = dict(method=method, coordinates=coordinates, maxiter=maxiter, accuracy=accuracy)
+        options = dict(method=method, coordinates=coordinates, maxiter=maxiter, accuracy=accuracy, hold_back=hold_back)
         if isinstance(procedure, ConfidenceSet):
             return self._predict(y, x, procedure, workers, hold_back, options, layers_)
         engine = _Reduction(self, y, x, reduction, workers, hold_back, options, layers_)

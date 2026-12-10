@@ -383,6 +383,20 @@ def state(spec: Any, model: "api.Model", jet: "api.Jet", y: NDArray[np.float64],
 # Forecasts and simulations
 # --------------------------------------------------------------------------- #
 
+class _ForecastPaths:
+    """The simulated forecast paths of y, drawn once on first use (picklable, unlike a closure)."""
+
+    def __init__(self, model, theta, y, x, future, density, simulations, horizon, seed):
+        self.args = (model, theta, y, x, future, density, simulations, horizon, seed)
+        self.y: Optional[NDArray[np.float64]] = None
+
+    def __call__(self) -> NDArray[np.float64]:
+        if self.y is None:
+            model, theta, y, x, future, density, simulations, horizon, seed = self.args
+            self.y = api.simulate(model, theta, y, innovations(density, simulations, horizon, seed), x, future)["y"]
+        return self.y
+
+
 def forecast(spec: Any, model: "api.Model", theta: NDArray[np.float64], y: NDArray[np.float64],
              x: Optional[NDArray[np.float64]], horizon: int, future_x: Any = None, *,
              simulations: int = 10_000, seed: Any = 0) -> ForecastResult:
@@ -404,13 +418,7 @@ def forecast(spec: Any, model: "api.Model", theta: NDArray[np.float64], y: NDArr
     capabilities = model.capabilities
     simulated = horizon > min(capabilities.exact_variance_horizon, capabilities.exact_mean_horizon)
     out = api.forecast(model, theta, y, horizon, x, future, draws() if simulated else None)
-    cache: dict[str, NDArray[np.float64]] = {}
-
-    def paths() -> NDArray[np.float64]:
-        if "y" not in cache:
-            cache["y"] = api.simulate(model, theta, y, draws(), x, future)["y"]
-        return cache["y"]
-
+    paths = _ForecastPaths(model, theta, y, x, future, density, int(simulations), horizon, seed)
     return ForecastResult(
         mean=np.asarray(out["mean"]),
         variance=np.asarray(out["variance"]),

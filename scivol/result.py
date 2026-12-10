@@ -420,6 +420,12 @@ class EstimationResult:
     
     # Forecasting
     # --------------------------------------------------------------------- #
+    def __getstate__(self) -> dict[str, Any]:
+        # The native optimizer record is not picklable and nothing after the fit needs it.
+        state = dict(self.__dict__)
+        state.pop("_native_fit", None)
+        return state
+
     def attach_sample(self, model: Any, y: NDArray[np.float64], x: Optional[NDArray[np.float64]],
                       skip: int) -> None:
         """Keep the native model and the rows it was fitted on (after the hold-back
@@ -674,7 +680,7 @@ class EstimationResult:
         
         # Estimation summary (two columns)
         conv_str = "Yes" if self.success else "No"
-        time_str = f"{self.time_elapsed:.3f}s" if self.time_elapsed else "N/A"
+        time_str = f"{self.time_elapsed:.3f}s" if self.time_elapsed is not None else "N/A"
         lines.append(f"{'No. Observations:':<20} {self.n_obs:<15} {'Success:':<15} {conv_str}")
         count = f"{self.n_estimated} (+{len(self._fixed)} fixed)" if self._fixed else str(self._theta.size)
         lines.append(f"{'No. Parameters:':<20} {count:<15} {'Iterations:':<15} {self.n_iter}")
@@ -700,7 +706,12 @@ class EstimationResult:
         # Select standard errors
         use_robust = robust and self._errors(robust=True) is not None
         se = self._errors(robust=use_robust)
-        se_type = "Robust" if use_robust else "MLE"
+        if se is None:
+            se_type = "unavailable"
+        elif str(self.method).lower() == "qmle":
+            se_type = "QMLE (sandwich)"
+        else:
+            se_type = "Robust (sandwich)" if use_robust else "MLE (inverse Hessian)"
         
         # Header
         lines.append(f"{'Parameter':<12} {'Coef':>12} {'Std Err':>12} {'t-stat':>10} {'P>|t|':>10}")
@@ -709,13 +720,13 @@ class EstimationResult:
         # Get parameter names
         param_names = self._get_param_names()
         
-        for i, (name, coef) in enumerate(zip(param_names, self._theta)):
+        for i, (name, native_name, coef) in enumerate(zip(param_names, self.param_names, self._theta)):
             se_val = se[i] if (se is not None and i < len(se)) else None
             
             # Format coefficient
             coef_str = self._format_value(coef)
             
-            if name in self._fixed:
+            if native_name in self._fixed:
                 se_str, t_str, p_str = f"{'fixed':>12}", f"{'':>10}", f"{'':>10}"
             elif se_val is not None and se_val > 0 and np.isfinite(se_val):
                 se_str = self._format_value(se_val)

@@ -147,17 +147,30 @@ def _resolve_per_series_inputs(
     )
 
 
+def _window_rows(x: Any, start: int, stop: int) -> Any:
+    """Rows start:stop of the marginals' regressors: one block, or a mapping from layer to block."""
+    if x is None:
+        return None
+    if isinstance(x, Mapping):
+        return {key: _window_rows(value, start, stop) for key, value in x.items()}
+    if hasattr(x, "iloc"):
+        return x.iloc[start:stop]
+    return np.asarray(x)[start:stop]
+
+
 def _stack_marginal_forecasts(
     results: List["EstimationResult"],
     horizon: int,
     x: Any,
     columns: Optional[List[Any]],
+    simulations: int = 10_000,
+    seed: Any = 0,
 ) -> Tuple[List["ForecastResult"], NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
     per_series_x = _resolve_per_series_inputs(x, len(results), columns, label="x")
     forecasts = []
     for i, result in enumerate(results):
         with _naming_series(columns, i):
-            forecasts.append(result.forecast(horizon=horizon, x=per_series_x[i]))
+            forecasts.append(result.forecast(horizon=horizon, x=per_series_x[i], simulations=simulations, seed=seed))
     mean = np.column_stack([np.asarray(fc.mean, dtype=np.float64) for fc in forecasts])
     variance = np.column_stack([np.asarray(fc.variance, dtype=np.float64) for fc in forecasts])
     residual_variance = np.column_stack([np.asarray(fc.residual_variance, dtype=np.float64) for fc in forecasts])
@@ -465,7 +478,7 @@ class _CorrelationResultMixin:
         if horizon <= 0:
             raise ValueError("horizon must be positive")
         marginals = self._require_univariate_results("forecast")
-        forecasts, mean, variance, residual_variance = _stack_marginal_forecasts(marginals, horizon, x, self._columns)
+        forecasts, mean, variance, residual_variance = _stack_marginal_forecasts(marginals, horizon, x, self._columns, simulations, seed)
         paths = self._joint_paths(int(simulations), horizon, seed, x, "forecast")
         e = paths["residual"]
         return MultivariateForecastResult(
@@ -984,13 +997,16 @@ class DCC:
             except AttributeError:
                 window_returns = returns_np[start:stop]
             label = index[stop - 1] if index is not None else stop - 1
+            kwargs = None if univariate_fit_kwargs is None else dict(univariate_fit_kwargs)
+            if kwargs is not None and kwargs.get("x") is not None:
+                kwargs["x"] = _window_rows(kwargs["x"], start, stop)
             fitted = self.fit(
                 window_returns,
                 univariate_spec=univariate_spec,
                 univariate_initial_results=(
                     None if previous is None else previous.univariate_results
                 ),
-                univariate_fit_kwargs=univariate_fit_kwargs,
+                univariate_fit_kwargs=kwargs,
                 n_jobs=n_jobs,
                 marginal_timeout=marginal_timeout,
                 initial_result=previous,

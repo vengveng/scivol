@@ -23,6 +23,9 @@ class FitsMixin:
         from ._fit import fit_spec
         from ._validation import small_sample_warning, validate_spec
 
+        from ._regressors import check_aligned
+
+        check_aligned(data, x)
         index, name, values, columns = self._extract_pandas_info(data)
         if columns is not None:
             if show_progress is None:

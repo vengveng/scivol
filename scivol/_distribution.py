@@ -99,8 +99,8 @@ class Distribution:
 
     def rvs(self, size: Any = None, *, seed: Any = None) -> Any:
         """Random draws, by the quantile function at uniforms from `seed`."""
-        u = np.random.default_rng(seed).random(size)
-        return self.ppf(u)
+        from ._evaluation import uniforms  # strictly inside (0, 1): a draw is never infinite
+        return self.ppf(uniforms(np.random.default_rng(seed), size))
 
     # Moments
     # ------------------------------------------------------------------ #

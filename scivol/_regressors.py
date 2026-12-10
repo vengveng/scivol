@@ -88,6 +88,20 @@ def block(x: Any, rows: Optional[int] = None, prefix: str = "x") -> Optional[Reg
     return out
 
 
+def check_aligned(data: Any, x: Any) -> None:
+    """Rows are matched by position, so a pandas y and a pandas x block must
+    share one index; reindex x to y's index first."""
+    index = getattr(data, "index", None)
+    if index is None:
+        return
+    for layer, part in layers(x).items():
+        other = getattr(part, "index", None)
+        if other is not None and not other.equals(index):
+            where = "x" if layer is None else f"x['{layer}']"
+            raise ValueError(f"{where} and the data have different indexes; rows are matched by position, "
+                             f"so align them first (for example x.reindex(y.index)).")
+
+
 def layers(x: Any) -> dict[str, Any]:
     """`x` by layer: a mapping's entries, checked, or {None: x} for a bare block."""
     if x is None:

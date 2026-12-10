@@ -384,7 +384,8 @@ def present_fit(spec, sample: PreparedSample, native_result: api.FitResult, *,
         fixed={n: float(theta[i]) for i, (n, held) in enumerate(zip(model.parameter_names, native_result.fixed)) if held},
     )
     result._resid = np.array(native_result.residual)
-    result._native_fit = native_result
+    result._native_fit = native_result  # dropped on pickling
+    result._fitted = True
     result._fit_x = x_arr
     result.attach_sample(model, y, x_arr, skip)
     return result

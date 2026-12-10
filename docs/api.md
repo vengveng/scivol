@@ -85,7 +85,7 @@ The first five evaluate the model at given parameters: the log-likelihood, its g
 | `summary(robust=False)` | the estimation report, as a string that displays as text in notebooks |
 | `table(robust=False)` | DataFrame of estimates, standard errors, t-statistics and p-values |
 | `forecast(horizon=10, *, x=None, simulations=10000, seed=0)` | `ForecastResult` |
-| `news_impact(e, *, variance=None)` | the next conditional variance at each latest residual in `e`; see [news impact curves](models/volatility.md#news-impact-curves) |
+| `news_impact(residuals, *, variance=None)` | the next conditional variance at each latest residual in `residuals`; see [news impact curves](models/volatility.md#news-impact-curves) |
 | `diagnostics(cells=40, lags=10, *, df_adjustment=None)` | `Diagnostics`, the battery of specification tests, printed as a report; see [diagnostics](diagnostics.md) |
 | `filter()` | `FilteredState` at the estimates |
 | `bootstrap(replications=499, *, m=None, seed=0, n_jobs=None)` | `BootstrapResult`, the m-out-of-n parametric bootstrap; see [inference](inference.md#standard-errors-at-a-boundary) |
@@ -105,7 +105,7 @@ A `FixedResult`, returned by `spec.fix`, has the same attributes and methods, wi
 stats.jarque_bera(x)
 stats.ljung_box(x, lags=10, *, df_adjustment=0)
 stats.arch_lm(x, lags=10)
-stats.sign_bias(z, e=None)                       # or sign_bias(result)
+stats.sign_bias(standardized, residual=None)     # or sign_bias(result)
 stats.dgt(pit, cells=40)
 stats.berkowitz(pit)
 stats.diebold_mariano(loss_a, loss_b, horizon=1, bandwidth=None)
@@ -205,7 +205,7 @@ result = DCC(distribution="studentt").fit_from_residuals(eps, marginals=marginal
 Search(*, mean=None, volatility=None, density=None, constant_variance=None, closure=True)
 Search.fit(y, x=None, *, procedure=None, method="mle", n_jobs=None, hold_back=0,
            coordinates="automatic", maxiter=1000, accuracy=1e-10)  -> SelectionResult
-Auto(*, max_mean_order=5)
+Auto(*, max_mean_order=5, procedure=None)
 Auto.fit(y, x=None, **search_fit_options)                           -> SelectionResult
 
 GeneralToSpecific(reduction_level=0.01, encompassing_level=0.01, diagnostic_level=0.01,

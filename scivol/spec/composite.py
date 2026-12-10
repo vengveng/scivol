@@ -62,7 +62,11 @@ class CompositeSpec(FitsMixin):
     def __str__(self): return self._sig
     def __hash__(self): return hash(self._sig)
     def __eq__(self, other):
-        return isinstance(other, CompositeSpec) and self._sig == other._sig
+        if isinstance(other, Component):
+            other = other.spec
+        if not isinstance(other, CompositeSpec):
+            return NotImplemented
+        return self._sig == other._sig
     
     def __add__(self, other: Union[Component, CompositeSpec]) -> CompositeSpec:
         return self.link(other)

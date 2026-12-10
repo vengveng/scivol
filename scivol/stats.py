@@ -334,9 +334,11 @@ def wald(result: "EstimationResult", names: Union[str, Sequence[str]], values: A
     label = f"Wald({', '.join(names)})"
     lower, upper = (np.asarray(b, dtype=np.float64) for b in result._native()[0].bounds())
     index = [result.param_names.index(n) for n in names]
-    if np.any((target == lower[index]) | (target == upper[index])):
+    # An open bound is stored as its nearest admissible value (omega > 0 as the
+    # smallest positive double), so a value at or beyond it is on the bound.
+    if np.any((target <= lower[index]) | (target >= upper[index])):
         return TestResult(label, np.nan, np.nan, float(len(names)), "at_boundary", np.nan,
-                          {"message": "a hypothesized value is on a bound of the domain; "
+                          {"message": "a hypothesized value is on or outside a bound of the domain; "
                                       "use stats.likelihood_ratio, which uses the boundary law"})
     covariance = result.cov_robust if robust else result.cov_matrix
     if covariance is None:
@@ -372,7 +374,7 @@ def likelihood_ratio(restricted: "EstimationResult", unrestricted: "EstimationRe
     for r in (restricted, unrestricted):
         if str(r.method).lower() != "mle" or r.parameter_source == "supplied":
             raise ValueError("likelihood_ratio needs two maximum likelihood fits")
-        if getattr(r, "_native_fit", None) is None:
+        if not getattr(r, "_fitted", False):
             raise ValueError("likelihood_ratio needs results returned by fit()")
     parent, y, x = unrestricted._native()
     child, y_child, x_child = restricted._native()

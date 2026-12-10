@@ -6,7 +6,7 @@
 pip install scivol
 ```
 
-scivol needs Python 3.10 or later and NumPy. Prebuilt wheels are published for CPython 3.10, 3.11 and 3.12 on Linux (x86-64), macOS (Apple Silicon) and Windows (x64). On other platforms or Python versions, pip builds from the source distribution, which needs a C++20 compiler, CMake 3.20 or later and Ninja. To install from a clone of the repository, run `python -m pip install .` in its root.
+scivol needs Python 3.10 or later, NumPy, pandas and tqdm. Prebuilt wheels are published for CPython 3.10 to 3.14 on Linux (x86-64), macOS (Apple Silicon) and Windows (x64). On other platforms or Python versions, pip builds from the source distribution, which needs a C++20 compiler, CMake 3.20 or later and Ninja. To install from a clone of the repository, run `python -m pip install .` in its root.
 
 ## A first fit
 
