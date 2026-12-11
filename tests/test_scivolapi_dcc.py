@@ -423,8 +423,8 @@ def test_unrepresentable_marginal_probabilities_are_rejected():
 def test_gaussian_normal_marginals_preserve_likelihood_and_derivatives():
     eps = np.array([[1., .7], [-.3, .4], [.6, -1.1], [1.3, .2], [-.8, .9], [.1, -.4]])
     out = api.CorrelationJet(correlation_model(), eps).theta(np.array([.04, .9]), 7)
-    # Offline Gaussian reference; symmetric contractions change derivative rounding.
-    assert out["value"] == float.fromhex('-0x1.01af2e798f468p-5')
+    # Offline Gaussian reference; libm and symmetric contractions change the rounding.
+    assert out["value"] == pytest.approx(float.fromhex('-0x1.01af2e798f468p-5'), rel=0, abs=1e-14)
     np.testing.assert_allclose(out["gradient"], [float.fromhex(v) for v in
                                   ['0x1.820e3ce7e2d9ap+0', '0x1.5a89399a9e286p-4']], rtol=2e-14, atol=2e-14)
     np.testing.assert_allclose(out["hessian"].ravel(), [float.fromhex(v) for v in

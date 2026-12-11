@@ -393,7 +393,7 @@ DiagnosticEvaluation evaluate_diagnostics(Jet& jet, std::span<const double> thet
     out.sensitivity.resize(n * d); out.score.resize(n * d); out.information.resize(d * d);
     if (absolute) out.residual_sensitivity.resize(n * d);
     JetOutput evaluated;
-    evaluated.paths = {out.e, out.h, out.z};
+    evaluated.paths = {out.e, out.h, out.z, {}};
     evaluated.log_variance_sensitivities = out.sensitivity;
     evaluated.residual_sensitivities = out.residual_sensitivity;
     evaluated.scores = out.score;
@@ -949,7 +949,7 @@ Diagnostics diagnostics(Jet& jet, std::span<const double> theta, std::size_t cel
     check_lags(n, lags);
     std::vector<double> e(n), h(n), z(n), moment(n);
     JetOutput paths_out;
-    paths_out.paths = {e, h, z};
+    paths_out.paths = {e, h, z, {}};
     require((jet.theta(theta, paths, paths_out).valid & paths) != 0u, "diagnostics require evaluable residual paths");
     Diagnostics out;
     out.pit.resize(n);

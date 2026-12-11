@@ -281,7 +281,7 @@ FitResult finalize(const ModelT& model, JetT& unit_jet, JetT& data_jet, double d
         r.residual.assign(n, 0.0);
         r.variance.assign(n, 0.0);
         r.innovation.assign(n, 0.0);
-        out.paths = {r.residual, r.variance, r.innovation};
+        out.paths = {r.residual, r.variance, r.innovation, {}};
         request |= paths;
     } else {
         r.theta = unit_theta;  // standardized residuals: no data scaling

@@ -67,19 +67,23 @@ def test_egarch_residual_faces_match_one_sided_jax(constant, ar, ma, p, q, activ
     spec.volatility=api.VolatilityKind.egarch
     spec.p,spec.q=p,q
     model=api.Model(spec)
-    mean=([.125] if constant else [])+([.25] if ar else [])+([.125] if ma else [])
-    theta=np.array(mean+[-.125]+[.125/p]*p+[-.0625/p]*p+[.75/q]*q)
-    y=np.random.default_rng(9).integers(-12,12,24).astype(float)/8
+    def kinked(phi, psi):
+        # Match the declared residual recursion using dyadic inputs, including MA.
+        mean=([.125] if constant else [])+([phi] if ar else [])+([psi] if ma else [])
+        theta=np.array(mean+[-.125]+[.125/p]*p+[-.0625/p]*p+[.75/q]*q)
+        y=np.random.default_rng(9).integers(-12,12,24).astype(float)/8
+        residuals=[]
+        for row in range(ar,len(y)):
+            mu=(theta[0] if constant else 0)+(phi*y[row-1] if ar else 0)
+            if ma and residuals:
+                mu+=psi*residuals[-1]
+            if row in active:
+                y[row]=mu
+            residuals.append(y[row]-mu)
+        return theta, y
+
+    theta,y=kinked(.25,.125)
     first=ar
-    # Match the declared residual recursion using dyadic inputs, including MA.
-    residuals=[]
-    for row in range(first,len(y)):
-        mu=(theta[0] if constant else 0)+(.25*y[row-1] if ar else 0)
-        if ma and residuals:
-            mu+=.125*residuals[-1]
-        if row in active:
-            y[row]=mu
-        residuals.append(y[row]-mu)
     jet=api.Jet(model,y)
     out=jet.theta(theta,api.VALUE|api.GRADIENT|api.HESSIAN|api.KINKS)
     assert out['kink_rows']==active
@@ -107,7 +111,12 @@ def test_egarch_residual_faces_match_one_sided_jax(constant, ar, ma, p, q, activ
     sparse=jet.theta(theta,api.KINKS)
     np.testing.assert_array_equal(sparse['smooth_gradient'],out['smooth_gradient'])
     np.testing.assert_array_equal(sparse['smooth_hessian'],out['smooth_hessian'])
+    # The AR and MA charts are atanh maps whose round trip is exact only at
+    # zero on every libm, so the z path is checked there.
+    theta,y=kinked(0.,0.)
+    jet=api.Jet(model,y)
     z=model.to_z(theta)
+    assert jet.theta(theta,api.KINKS)['kink_rows']==active
     assert not jet.z(z,api.GRADIENT)['valid'] & api.GRADIENT
     assert jet.z(z,api.KINKS)['status']=='invalid_argument'
 

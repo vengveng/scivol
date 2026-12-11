@@ -97,9 +97,14 @@ Dual2<N> exponential(const Dual2<N>& logarithm, int order) noexcept
     return d;
 }
 
+// Components are the value, N first and then the second derivatives. The
+// integrands' second shape derivatives (Bessel order curvature) carry rounding
+// near 1e-13, so mesh-to-mesh changes below that are noise, not truncation.
+template<std::size_t N>
 inline double tolerance(std::size_t component, double value) noexcept
 {
-    return component == 0 ? 6e-15 * std::abs(value) : 1e-13 * std::max(1.0, std::abs(value));
+    return component == 0 ? 6e-15 * std::abs(value)
+        : (component <= N ? 1e-13 : 1e-12) * std::max(1.0, std::abs(value));
 }
 
 // A posteriori trapezoid error control, with DE maps for finite and half lines. Require
@@ -200,7 +205,7 @@ bool integrate_piece_impl(const Function& function, double left, double right, i
                     if (!(ratio < 1.0)) return false;
                     for (std::size_t j = 0; j < count; ++j)
                         if (4.0 * std::abs(last[j]) * ratio / (1.0 - ratio)
-                            > 0.5 * tolerance(j, sum[j].total())) return false;
+                            > 0.5 * tolerance<N>(j, sum[j].total())) return false;
                     ended = true;
                     break;
                 }
@@ -215,7 +220,7 @@ bool integrate_piece_impl(const Function& function, double left, double right, i
                     const double ratio = b > 0.0 ? a / b : (a == 0.0 ? 0.0 : 1.0);
                     const double bound = ratio < (whole_line ? 1.0 : 0.5)
                         ? a * ratio / (1.0 - ratio) : std::numeric_limits<double>::infinity();
-                    const bool small = std::abs(t) >= 2.0 && bound <= 0.01 * tolerance(j, sum[j].total());
+                    const bool small = std::abs(t) >= 2.0 && bound <= 0.01 * tolerance<N>(j, sum[j].total());
                     last[j] = a;
                     if (whole_line) {
                         small_tails[j] = small ? small_tails[j] + 1 : 0;
@@ -231,7 +236,7 @@ bool integrate_piece_impl(const Function& function, double left, double right, i
         bool converged = level >= 2, all_complete = true;
         for (std::size_t j = 0; j < count; ++j) {
             current[j] = whole_line && complete[j] ? previous[j] : sum[j].total();
-            const double tol = tolerance(j, current[j]);
+            const double tol = tolerance<N>(j, current[j]);
             const bool component_converged = level >= 2 && std::abs(current[j] - previous[j]) <= tol
                 && 2.0 * std::numeric_limits<double>::epsilon() * l1[j].total() <= tol;
             if (whole_line && !complete[j]) {

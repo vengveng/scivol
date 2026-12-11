@@ -231,7 +231,7 @@ Sample Model::prepare(std::span<const double> y, std::span<const double> x) cons
     require(std::isfinite(seed) && seed > 0.0,
             "the conditioning variance mean(y^2) must be positive and representable; rescale the data");
 
-    Sample sample{y, seed, c, {}, {}};
+    Sample sample{y, seed, c, {}, {}, {}};
     sample.design.resize((y.size() - c) * k);
     for (std::size_t t = c; t < y.size(); ++t)
         detail::regressor_row(mean, y.data(), x.data(), columns, t, sample.design.data() + (t - c) * k);
@@ -289,7 +289,7 @@ Sample Model::prepare(const ComparisonPlan& plan) const
     const std::vector<std::size_t> column = columns_of(mean.exog);
     const auto y = plan.y();
     const std::size_t c = plan.first_scored(), k = mean.regressors();
-    Sample sample{y, plan.variance_seed(), c, {}, {}};
+    Sample sample{y, plan.variance_seed(), c, {}, {}, {}};
     sample.variance_design = variance_rows(spec_, plan.x(), plan.columns(), columns_of(spec_.variance_exog), c, y.size());
     require(k == 0 || sample.scored() <= std::numeric_limits<std::size_t>::max() / k,
             "the comparison regressor size overflows");

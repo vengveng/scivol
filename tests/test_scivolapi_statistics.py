@@ -229,7 +229,7 @@ def test_status_enum_keeps_public_string_statuses():
 
 def test_package_does_not_import_scipy():
     for path in Path('scivol').rglob('*.py'):
-        tree = ast.parse(path.read_text())
+        tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 assert not any(alias.name.startswith('scipy') for alias in node.names), path

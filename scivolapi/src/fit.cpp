@@ -532,7 +532,7 @@ FitResult fit_shapes(const Model& model, const Model& gaussian, std::span<const 
     JetOutput out;
     out.gradient = r.gradient;
     out.hessian = r.hessian;
-    out.paths = {r.residual, r.variance, r.innovation};
+    out.paths = {r.residual, r.variance, r.innovation, {}};
     out.scores = model_scores;
     const JetResult reported = jet.theta(theta, value | gradient | hessian | paths | scores, out);
     if (!(reported.valid & value) || !(reported.valid & paths)) {
