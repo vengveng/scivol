@@ -37,6 +37,10 @@ target_compile_options(scivolapi PRIVATE
     $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall -Wextra -Werror=switch -fno-fast-math>
     $<$<CXX_COMPILER_ID:MSVC>:/W3 /we4062 /fp:precise>
 )
+# GCC's C++ default, -ffp-contract=fast, fuses a*b+c across statements after
+# inlining, so one expression rounds differently in a sparse and a full
+# request, or in fixed and runtime widths. Public: the headers carry the math.
+target_compile_options(scivolapi PUBLIC $<$<CXX_COMPILER_ID:GNU>:-ffp-contract=off>)
 
 option(SCIVOLAPI_TESTS "Build native tests" ON)
 if(SCIVOLAPI_TESTS)
