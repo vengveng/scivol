@@ -1,5 +1,7 @@
 #include "distribution.hpp"
 
+#include "../math/breakpoints.hpp"
+
 #include "distribution_point.hpp"
 #include "family.hpp"
 
@@ -247,8 +249,7 @@ bool integrated_tail(const Point& p, double z, bool upper, double& logarithm, bo
             if (distance > 0.0 && std::isfinite(distance)) points[count++] = distance/(scale+distance);
         }
     }
-    std::sort(points.begin(),points.begin()+count);
-    count = std::unique(points.begin(),points.begin()+count)-points.begin();
+    count = sort_unique(points.data(), count);
     double reference = log_pdf(p,z);
     for (std::size_t i = 1; i < count; ++i) {
         const double t = points[i-1]+0.5*(points[i]-points[i-1]);

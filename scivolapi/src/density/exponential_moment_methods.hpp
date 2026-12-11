@@ -6,6 +6,7 @@
 #include <limits>
 #include <span>
 
+#include "../math/breakpoints.hpp"
 #include "exponential_moment.hpp"
 #include "ged.hpp"
 #include "gh.hpp"
@@ -196,8 +197,7 @@ inline Status ged_moment(const double* shape, double a, double b, double& value)
             || slopes[side] * mode * ((nu - 1.0) / nu) > 700.0) return Status::numerical_failure;
         if (mode > 0.0) points[count++] = side ? mode : -mode;
     }
-    std::sort(points.begin(), points.begin() + count);
-    count = std::unique(points.begin(), points.begin() + count) - points.begin();
+    count = sort_unique(points.data(), count);
     const auto logarithm = [&](double x) {
         const double u = std::abs(x), slope = slopes[x >= 0.0 ? 1 : 0];
         // Combine the linear and power exponents before multiplying by u.
@@ -222,8 +222,7 @@ Status polynomial_moment(const double* shape, double a, double b, double& value)
     for (double x : Density::nonsmooth_points(p)) points[count++] = x;
     if (left < -1.0) points[count++] = 1.0 / left;
     if (right < -1.0) points[count++] = -1.0 / right;
-    std::sort(points.begin(), points.begin() + count);
-    count = std::unique(points.begin(), points.begin() + count) - points.begin();
+    count = sort_unique(points.data(), count);
     const auto logarithm = [&](double x) {
         const auto t = Density::observe(p, x, 0);
         return std::fma(x >= 0.0 ? right : -left, x, -p.constant.value - t.g);
@@ -265,8 +264,7 @@ Status gh_moment(const double* shape, double lambda, double a, double b, double&
     if (left < -1.0) points[count++] = 1.0 / left;
     if (right < -1.0) points[count++] = -1.0 / right;
     for (std::size_t i = 0; i < count; ++i) if (!std::isfinite(points[i])) return Status::numerical_failure;
-    std::sort(points.begin(), points.begin() + count);
-    count = std::unique(points.begin(), points.begin() + count) - points.begin();
+    count = sort_unique(points.data(), count);
     const auto logarithm = [&](double x) {
         const double c = x - p.mu, abs_c = std::abs(c);
         const double r = std::hypot(delta, c), w = p.d2 / (r + abs_c);

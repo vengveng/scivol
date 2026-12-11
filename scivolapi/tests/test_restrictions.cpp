@@ -104,6 +104,9 @@ int main()
     pf.log_likelihood = -101.0;
     lr = restriction_test(tail, gaussian, normal, pf, cf, info);
     CHECK(lr.status == LRStatus::negative_statistic && lr.statistic == -2.0);
+    pf.log_likelihood = -100.0 - 1e-12;  // a rounding-level improvement by the child
+    lr = restriction_test(tail, gaussian, normal, pf, cf, info);
+    CHECK(lr.status == LRStatus::ok && lr.statistic == 0.0);
     pf.log_likelihood = -99.0;
     pf.estimator = Estimator::qmle;
     CHECK(restriction_test(tail, gaussian, normal, pf, cf, info).status == LRStatus::unsupported);

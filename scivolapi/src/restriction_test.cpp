@@ -317,8 +317,10 @@ LRResult restriction_test(const Model& parent, const Model& child, const Restric
     // Simulated sizes for EGARCH with an ARX mean match those at smooth fits.
     const auto lifted = r.embed(cf.theta);
     if (!lifted) return invalid(out, LRStatus::incompatible, "The child estimate cannot be embedded in the parent domain.");
+    // Two optimizers that reach one maximum by different paths agree to the
+    // likelihood's rounding, in either direction; that difference is zero.
     const double noise = 64.0 * eps * (1.0 + std::abs(pf.log_likelihood) + std::abs(cf.log_likelihood));
-    if (*lifted == pf.theta && std::abs(out.statistic) <= noise) out.statistic = 0.0;
+    if (std::abs(out.statistic) <= noise) out.statistic = 0.0;
     if (out.statistic < 0.0)
         return invalid(out, LRStatus::negative_statistic, "The child improves on the parent; refit the parent from the embedded child.");
     if (!r.identified(cf.theta))

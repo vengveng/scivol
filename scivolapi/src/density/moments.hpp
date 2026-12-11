@@ -9,6 +9,7 @@
 
 #include <scivolapi/model.hpp>
 
+#include "../math/breakpoints.hpp"
 #include "../math/dual2.hpp"
 #include "ged.hpp"
 #include "gh.hpp"
@@ -298,8 +299,7 @@ bool expectation(const double* shape, int order, const Integrand& integrand, Dua
     // Zero also keeps the half-line adaptations well conditioned.
     if (size == points.size()) return false;
     points[size++] = 0.0;
-    std::sort(points.begin(), points.begin() + size);
-    size = std::unique(points.begin(), points.begin() + size) - points.begin();
+    size = sort_unique(points.data(), size);
     auto weighted = [&](double x, double log_weight, Dual2<N>& d) {
         const Dual2<E> f = integrand(x, order);
         if constexpr (Logarithmic) {
